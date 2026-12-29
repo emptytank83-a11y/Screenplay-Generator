@@ -6,7 +6,7 @@ one-time model download nothing is sent anywhere and no paid service is used.
 ## Install
 
 Needs Python 3.12, [uv](https://docs.astral.sh/uv/), FFmpeg on the path, a `llama-server` from
-[llama.cpp](https://github.com/ggml-org/llama.cpp) (on the path, or set `LLAMA_SERVER`), and an NVIDIA GPU with 12 GB.
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (on the path, or set `LLAMA_SERVER`), and an NVIDIA GPU with at least 10 GB of memory.
 
 ```
 uv venv --python 3.12
