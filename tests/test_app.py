@@ -19,6 +19,9 @@ from app.core import db, init_db
 from app.media import probe
 
 
+from app import pipeline
+
+
 def utt(s, e, spk, who=None, **k):
     return {"start": s, "end": e, "spk": spk, "spk_conf": .8, "lips": [], "lang": "ta", "lang_p": .9, "native": "வா", "roman": "Vaa.", "roman_conf": .9, "words": [],
             "seg": 0, "engine": "x", "overlap": False, **k}
@@ -279,6 +282,18 @@ def test_editing():
     assert r.status_code == 409 and "1 line(s)" in r.json()["detail"] and "character name(s)" in r.json()["detail"], r.text
     b = api.post(f"/api/movies/{m}/bookmarks", json={"t": 3, "note": "x"}).json()["id"]
     assert len(doc()["bookmarks"]) == 1 and api.delete(f"/api/bookmarks/{b}").status_code == 200 and not doc()["bookmarks"]
+
+
+def test_movies_from_before_the_story_stage():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE jobs(movie_id, stage, seq, status, PRIMARY KEY(movie_id, stage))")
+    old = [s for s in pipeline.NAMES if s != "story"]
+    c.executemany("INSERT INTO jobs VALUES(?,?,?,?)", [(m, s, i, w) for m, w in ((1, "done"), (2, "queued"), (3, "failed")) for i, s in enumerate(old)])
+    pipeline.upgrade(c)
+    pipeline.upgrade(c)
+    assert [r[0] for r in c.execute("SELECT status FROM jobs WHERE stage='story' ORDER BY movie_id")] == ["done", "queued", "paused"]
+    assert [r[0] for r in c.execute("SELECT stage FROM jobs WHERE movie_id=2 ORDER BY seq")] == pipeline.NAMES
 
 
 def test_other_sites_are_refused():

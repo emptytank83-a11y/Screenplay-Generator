@@ -40,6 +40,8 @@ _proc, _current, _lock = None, None, threading.Lock()
 def enqueue(movie_id, from_stage=None):
     """Queue every stage from `from_stage` on. Without it, only stages that are not already done."""
     stop(movie_id)
+    if from_stage == "screenplay" and not (movie_dir(movie_id) / "story.json").exists():
+        from_stage = "story"  # done by a version without this stage
     with db() as c:
         start = NAMES.index(from_stage) if from_stage else 0
         for i, s in enumerate(NAMES):
@@ -57,6 +59,13 @@ def enqueue(movie_id, from_stage=None):
                 (movie_dir(movie_id) / "answers.json").unlink(missing_ok=True)
         else:
             c.execute("UPDATE jobs SET status='queued' WHERE movie_id=? AND stage='corrections' AND status!='done'", (movie_id,))
+
+
+def upgrade(c):
+    """Movies added before the story stage existed get it too: waiting if their screenplay still is, otherwise offered as a redo."""
+    c.execute("INSERT INTO jobs(movie_id,stage,seq,status) SELECT movie_id,'story',0,CASE status WHEN 'failed' THEN 'paused' ELSE status END "
+              "FROM jobs j WHERE stage='screenplay' AND NOT EXISTS (SELECT 1 FROM jobs WHERE movie_id=j.movie_id AND stage='story')")
+    c.executemany("UPDATE jobs SET seq=? WHERE stage=?", [(i, s) for i, s in enumerate(NAMES)])
 
 
 def correct(movie_id):
@@ -85,6 +94,7 @@ def worker():
     global _proc, _current
     with db() as c:  # anything left running by a previous server crash goes back in the queue
         c.execute("UPDATE jobs SET status='queued' WHERE status='running'")
+        upgrade(c)
     while True:
         with db() as c:
             j = c.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY movie_id, seq LIMIT 1").fetchone()
