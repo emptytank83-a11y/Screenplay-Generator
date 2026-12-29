@@ -1,0 +1,54 @@
+# Screenplay Generator
+
+Turns a movie file into a screenplay that plays in step with the picture. Everything runs on this computer; after the
+one-time model download nothing is sent anywhere and no paid service is used.
+
+## Install
+
+Needs Python 3.12, [uv](https://docs.astral.sh/uv/), FFmpeg on the path, a `llama-server` from
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (on the path, or set `LLAMA_SERVER`), and an NVIDIA GPU with 12 GB.
+
+```
+uv venv --python 3.12
+uv pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+uv pip install -r requirements.txt
+.venv/Scripts/python fetch_models.py
+```
+
+`fetch_models.py` downloads about 11 GB into `models/`.
+
+## Run
+
+```
+.venv/Scripts/python -X utf8 -m app.server
+```
+
+Open http://127.0.0.1:8765, then drop in an MP4, MKV, MOV, AVI or WebM file, or give the path of one to use it where it
+is. If you know the spoken languages, entering them (`ta, en`) prevents wrong guesses. You can close the page while it
+works. Pausing, or a crash, loses at most the item being worked on.
+
+- Click a line to jump there. Double-click to correct it. A corrected line is marked as approved by you.
+- **Characters**: a new name replaces the old one everywhere; giving two entries the same name merges them.
+- **Review** steps through lines the checks were not satisfied with. The panel under the script says why.
+- `?` lists the keyboard shortcuts.
+
+## Data
+
+One folder per movie in `data/`, plus `data/app.db`. Set `WORKSTATION_DATA` to keep it elsewhere. "Remove" deletes the
+workstation's data and any uploaded copy, never a movie that was opened in place.
+
+## Tests
+
+```
+.venv/Scripts/python -X utf8 -m tests.test_logic
+.venv/Scripts/python -X utf8 -m tests.test_app
+```
+
+Design, model choices, licences and known limits are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Licence
+
+The code in this repository is under the [MIT licence](LICENSE). The models and libraries it downloads are not part of it
+and keep their own licences; Hima-ASR also carries the Gemma terms. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
+It is made for one person on one computer and has no logins, so do not expose it to the internet as it is.

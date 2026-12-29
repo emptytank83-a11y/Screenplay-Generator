@@ -1,0 +1,171 @@
+"""Character linking, screenplay assembly, exports and the HTTP API, on a tiny hand-made film. No model is loaded.
+Run: python -m tests.test_app"""
+import json
+import os
+import tempfile
+import xml.etree.ElementTree as ET
+
+TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ["WORKSTATION_DATA"] = TMP.name
+
+from fastapi.testclient import TestClient
+
+from app import characters as C, export as X, screenplay as S, server, verify as V
+from app.core import db, init_db
+
+
+def utt(s, e, spk, who=None, **k):
+    return {"start": s, "end": e, "spk": spk, "spk_conf": .8, "lips": [], "lang": "ta", "lang_p": .9, "native": "வா", "roman": "Vaa.", "roman_conf": .9, "words": [],
+            "seg": 0, "engine": "x", "overlap": False, **k}
+
+
+def test_voices_follow_lips():
+    u = [utt(0, 2, 0, lips=[(1, 1.0)]), utt(3, 5, 0, lips=[(1, .9), (2, -1)]), utt(6, 7, 0), utt(8, 9, 1), utt(10, 11, None)]
+    vf = C.link_voices(u)
+    assert vf[0][0] == 1 and 1 not in vf
+    C.attribute(u, vf)
+    assert [x["who"] for x in u] == [("f", 1), ("f", 1), ("f", 1), ("v", 1), None]
+    assert u[0]["seen"] and not u[2]["seen"] and u[2]["who_conf"] < u[0]["who_conf"]
+
+
+def test_names_need_evidence():
+    assert C.supported("Meera", "Meera, inga vaa!") and not C.supported("Meera", "Inga vaa!")
+    class Fake:
+        def ask(self, *a, **k):
+            return {"names": [{"label": "C1", "name": "Meera", "line": 0, "how": "addressed"}, {"label": "C1", "name": "Meera", "line": 2, "how": "addressed"},
+                              {"label": "C0", "name": "Arjun", "line": 1, "how": "addressed"}, {"label": "C0", "name": "Meera", "line": 0, "how": "addressed"}]}
+    got = C.find_names(Fake(), [("C0", "Meera, vaa!", 1), ("C1", "Enna?", 2), ("C0", "Meera!", 3)], [], lambda f: None)
+    assert set(got) == {"C1"} and got["C1"][0] == "MEERA"
+
+
+def shot(i, a, b, how="cut"):
+    return {"i": i, "start": a, "end": b, "in": how, "luma": 90}
+
+
+def beat(i, a, b, act, loc, ids=(), **k):
+    return {"i": i, "shot": i, "start": a, "end": b, "action": act, "location": loc, "setting": "INT", "time_of_day": "NIGHT", "ids": list(ids), "environment": "", **k}
+
+
+def test_scene_boundaries():
+    shots = [shot(0, 0, 5), shot(1, 5, 9), shot(2, 9, 14), shot(3, 14, 20, "dissolve")]
+    f = [{"over": False, "same": False}, {"over": True, "same": False}, {"over": False, "same": False}, {"over": True, "same": True}]
+    assert S.split_scenes(shots, f, {0: {}, 1: {}, 2: {}, 3: {}}) == [(0, 2), (2, 3), (3, 4)]
+    f[1]["look"], f[2]["look"] = True, False
+    assert S.split_scenes(shots, f, {1: {}, 2: {}}) == [(0, 1), (1, 4)], "the pictures settle a cut under running speech"
+    f[1]["same"] = True
+    assert S.split_scenes(shots, f, {1: {}}) == [(0, 4)], "back at an earlier camera setup"
+
+
+def test_filler_removed():
+    assert S.tokens("P1 sits still, looking down with a neutral expression.", [1], {1: 5}) == "{c5} sits still, looking down."
+    assert S.tokens("P1 stands still, expression neutral.", [1], {1: 5}) == "{c5} stands still."
+    assert S.tokens("P1 runs. the camera follows her movement closely.", [1], {1: 5}) == "{c5} runs."
+    assert S.tokens("P1 waves", [1], {1: 5}) == "{c5} waves."
+
+
+def film():
+    shots = [shot(0, 0, 10), shot(1, 10, 20, "dissolve"), shot(2, 20, 30)]
+    vis = [beat(0, 0, 10, "P1 opens the door. P9 waits.", "kitchen", [1]), beat(1, 10, 20, "Rain falls on an empty street.", "street", setting="EXT"),
+           beat(2, 20, 30, "", "street", [1], setting="EXT")]
+    lines = [utt(1, 2, 0, char=7, seen=True, who_conf=.9), utt(2.5, 3, 0, char=7, seen=True, who_conf=.9),
+             utt(12, 13, 0, char=7, seen=False, who_conf=.6), utt(14, 15, 1, char=8, seen=False, who_conf=.5, lang="en", native="Stop!", roman="Stop!", lang_p=.9)]
+    snd = [{"start": 16, "end": 18, "fx": {"THUNDER": .8}, "singing": 0, "voice": None, "silent": False, "music": 0}]
+    return S.compose(None, shots, vis, lines, snd, [(0, 1), (1, 3)], {0: {"location": "Kitchen"}, 1: {"location": "Street"}}, {1: 7})
+
+
+def test_compose():
+    (s1, e1), (s2, e2) = film()
+    assert [e["type"] for e in e1] == ["heading", "action", "dialogue", "dialogue", "transition"]
+    assert e1[0]["text"] == "INT. KITCHEN - NIGHT" and e1[-1]["text"] == "DISSOLVE TO:"
+    assert e1[1]["text"] == "{c7} opens the door. Someone waits." and e1[1]["data"]["intro"] == [7]
+    d = [e for e in e2 if e["type"] == "dialogue"]
+    assert d[1]["paren"] == "in English" and d[1]["ext"] is None
+    assert d[0]["ext"] == "O.S.", d[0]["ext"]
+    back = [beat(0, 0, 9, "", "x", [], people=[{"label": "", "look": "man from behind"}])]
+    assert S.on_camera(utt(1, 2, 0, char=7), back, {1: 7}) and not S.on_camera(utt(1, 2, 0, char=7), [beat(0, 0, 9, "", "x")], {1: 7})
+    assert any(e.get("text") == "SOUND: THUNDER." for e in e2)
+
+
+def test_romanization_check():
+    assert V.roman_score("ok", "ok", .9)[0] == 1 and V.roman_score("வா", "வா", .9)[0] == .1
+    assert V.similar("epdi irukkinga", "eppadi irukkiinga") > .9 > .5 > V.similar("epdi irukkinga", "how are you")
+
+
+def seed():
+    init_db()
+    with db() as c:
+        m = c.execute("INSERT INTO movies(title,path,meta,created) VALUES('Test & <Film>','x.mp4','{\"duration\":30}',0)").lastrowid
+        for i, n in ((7, "MEERA"), (8, "YOUNG MAN")):
+            c.execute("INSERT OR REPLACE INTO characters(id,movie_id,name,named_by) VALUES(?,?,?,'x')", (i, m, n))
+        o = 0
+        for sc, els in film():
+            sid = c.execute('INSERT INTO scenes(movie_id,n,start,"end",data) VALUES(?,?,?,?,?)', (m, sc["n"], sc["start"], sc["end"], json.dumps(sc))).lastrowid
+            for e in els:
+                o += 1
+                c.execute('INSERT INTO elements(movie_id,scene_id,ord,type,start,"end",char_id,lang,native,roman,text,paren,ext,data) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                          (m, sid, o, e["type"], e["start"], e["end"], e.get("char"), e.get("lang"), e.get("native"), e.get("roman"), e.get("text"), e.get("paren"), e.get("ext"), json.dumps(e["data"])))
+    return m
+
+
+def test_wrap():
+    assert X.wrap("one two three", 7) == ["one two", "three"]
+    j = X.wrap("これはとても長い日本語の台詞です", 10)
+    assert "".join(j) == "これはとても長い日本語の台詞です" and all(X.cols(l) <= 10 for l in j)
+
+
+def test_exports():
+    m = seed()
+    api = TestClient(server.app, base_url="http://127.0.0.1")  # not entered as a context, so the queue worker stays off
+    get = lambda f, q="": api.get(f"/api/movies/{m}/export/{f}{q}")
+    fo = get("fountain").text
+    assert "INT. KITCHEN - NIGHT" in fo and "@MEERA" in fo and "MEERA opens the door" in fo and "Vaa. Vaa." in fo and "> DISSOLVE TO:" in fo and "வா" not in fo
+    assert "வா" in get("txt", "?native=true").text and "[00:00:01] MEERA" in get("txt", "?stamps=true").text
+    root = ET.fromstring(get("fdx").content)
+    assert [p.get("Type") for p in root.find("Content")][:4] == ["Scene Heading", "Action", "Character", "Dialogue"]
+    for q in ("", "?native=true"):
+        assert get("pdf", q).content.startswith(b"%PDF")
+    j = get("json", "?annotations=true").json()
+    assert j["elements"][2]["romanized"] == "Vaa." and j["elements"][2]["character"] == "MEERA" and "measured" in j["analysis"]
+    assert "00:00:01,000 --> 00:00:02,000\nVaa." in get("srt").text and get("vtt").text.startswith("WEBVTT\n\n00:00:01.000")
+    assert get("exe").status_code == 404
+
+
+def test_editing():
+    m = seed()
+    api = TestClient(server.app, base_url="http://127.0.0.1")
+    doc = lambda: api.get(f"/api/movies/{m}/doc").json()
+    act = next(e for e in doc()["elements"] if e["type"] == "action")
+    r = api.patch(f"/api/elements/{act['id']}", json={"text": "Meera sees a young man."}).json()
+    assert r["text"] == "{c7} sees a young man." and r["status"] == "user_verified"
+    assert api.patch("/api/characters/7", json={"name": "Kaveri"}).json() == {"merged": False}
+    assert "Kaveri sees" in api.get(f"/api/movies/{m}/export/txt").text or "KAVERI sees" in api.get(f"/api/movies/{m}/export/txt").text
+    assert api.patch("/api/characters/8", json={"name": "kaveri"}).status_code == 409
+    assert api.patch("/api/characters/8", json={"name": "kaveri", "merge": True}).json()["merged"]
+    assert [c["id"] for c in doc()["characters"]] == [7] and all(e["char_id"] in (7, None) for e in doc()["elements"])
+    r = api.post(f"/api/movies/{m}/process", json={"action": "rerun", "stage": "vision"})
+    assert r.status_code == 409 and "1 line(s)" in r.json()["detail"] and "character name(s)" in r.json()["detail"], r.text
+    b = api.post(f"/api/movies/{m}/bookmarks", json={"t": 3, "note": "x"}).json()["id"]
+    assert len(doc()["bookmarks"]) == 1 and api.delete(f"/api/bookmarks/{b}").status_code == 200 and not doc()["bookmarks"]
+
+
+def test_other_sites_are_refused():
+    api = TestClient(server.app, base_url="http://127.0.0.1")
+    assert api.post("/api/movies/open", json={}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert api.get("/api/movies", headers={"host": "evil.example"}).status_code == 400
+    assert api.post("/api/movies/open", json={"path": "C:/Windows/win.ini"}).status_code == 400
+    assert api.get("/api/movies/1/face/..%2f..%2fapp.db").status_code in (404, 400)
+
+
+if __name__ == "__main__":
+    bad = 0
+    for n, f in list(globals().items()):
+        if n.startswith("test_"):
+            try:
+                f()
+                print("ok", n)
+            except Exception:
+                import traceback
+                bad += 1
+                print("FAIL", n)
+                traceback.print_exc()
+    raise SystemExit(bad > 0)

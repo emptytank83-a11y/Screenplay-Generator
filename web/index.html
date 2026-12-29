@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screenplay Generator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="home" title="All movies">Movies</button>
+  <h1 id="title"></h1>
+  <button id="status" hidden></button>
+  <span class="gap"></span>
+  <span class="tools" hidden>
+    <button id="b-people">Characters</button>
+    <button id="b-analysis">Analysis</button>
+    <button id="b-export">Export</button>
+    <button id="b-keys" title="Keyboard shortcuts" aria-label="Keyboard shortcuts">?</button>
+  </span>
+</header>
+
+<section id="library">
+  <div class="drop" id="drop">
+    <h2>Add a movie</h2>
+    <p>Drop a file here, or open one where it already is. MP4, MKV, MOV, AVI or WebM, any length.</p>
+    <form id="open">
+      <label>Full path <input id="path" placeholder="D:\Films\movie.mkv" autocomplete="off"></label>
+      <button class="main">Open</button>
+      <label class="file">Upload a copy<input type="file" id="file" accept=".mp4,.mkv,.mov,.avi,.m4v,.webm"></label>
+    </form>
+    <label class="langs">Spoken languages, if you know them <input id="langs" placeholder="detected automatically, or e.g. ta, en" autocomplete="off"></label>
+    <progress id="up" max="1" value="0" hidden></progress>
+    <p id="err" role="alert"></p>
+  </div>
+  <ul id="movies"></ul>
+</section>
+
+<main id="desk" hidden>
+  <section id="player">
+    <div id="screen"><video id="v" preload="auto" crossorigin="anonymous"></video><p id="wait">The picture appears once the first step has finished.</p></div>
+    <div id="controls">
+      <button id="play" aria-label="Play or pause">Play</button>
+      <button data-step="-1" title="Previous frame  ,">&#8249; frame</button>
+      <button data-step="1" title="Next frame  .">frame &#8250;</button>
+      <span id="clock" class="mono"></span>
+      <span class="gap"></span>
+      <label>Speed <select id="rate"><option>0.25</option><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+      <label>Subtitles <select id="cc"><option value="">Off</option><option value="roman">Romanized</option><option value="native">Native script</option></select></label>
+      <input id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+      <button id="full">Fullscreen</button>
+    </div>
+  </section>
+
+  <div class="split" id="split-x" role="separator" aria-orientation="vertical" aria-label="Resize panels" tabindex="0"></div>
+
+  <section id="script">
+    <div id="bar">
+      <input id="q" type="search" placeholder="Search the screenplay" aria-label="Search the screenplay">
+      <span id="hits" class="mono"></span>
+      <span class="gap"></span>
+      <select id="who" aria-label="Show one character's dialogue"></select>
+      <span class="seg" role="group" aria-label="Dialogue script"><button id="roman" aria-pressed="true">Romanized</button><button id="native" aria-pressed="false">Native</button></span>
+      <button id="review" title="Jump to the next line that needs checking">Review</button>
+      <label class="check"><input type="checkbox" id="follow" checked> Follow</label>
+    </div>
+    <div id="paper" tabindex="0"><div id="page"></div></div>
+    <aside id="info" hidden></aside>
+  </section>
+
+  <section id="timeline">
+    <div id="tbar">
+      <button id="prev">Previous scene</button><button id="next">Next scene</button>
+      <span id="where"></span><span class="gap"></span>
+      <button id="mark">Bookmark</button>
+      <label>Zoom <input id="zoom" type="range" min="0" max="1" step="0.01" value="0"></label>
+    </div>
+    <div id="track"><canvas id="tl" tabindex="0" role="slider" aria-label="Movie position" aria-valuemin="0"></canvas><div id="tip" hidden></div></div>
+  </section>
+</main>
+
+<dialog id="dlg"><div id="dlg-in"></div></dialog>
+<script src="app.js" type="module"></script>
+</body>
+</html>
