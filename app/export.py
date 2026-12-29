@@ -18,9 +18,10 @@ def tc(t, sep=None):
     return f"{h:02}:{m:02}:{s:02}" + (f"{sep}{ms:03}" if sep else "")
 
 
-def script(names, scenes, els, native=False, stamps=False, notes=None):
+def script(names, scenes, els, native=False, stamps=False, notes=None, join=True):
     """Flatten to printable blocks: (kind, text, element). First mention of a character in action is in capitals.
-    A speaker who simply keeps talking keeps one cue; a speaker who resumes after action gets (CONT'D)."""
+    A speaker who simply keeps talking keeps one cue; a speaker who resumes after action gets (CONT'D).
+    join=False keeps each element in its own block, for callers that need its place on the page."""
     out, last_char, prev, scene = [], None, None, None
     num = {s["id"]: s["n"] for s in scenes}
     for e in els:
@@ -36,6 +37,8 @@ def script(names, scenes, els, native=False, stamps=False, notes=None):
             if prev and prev["type"] == "dialogue" and prev["char_id"] == e["char_id"] and e["char_id"] is not None and out[-1][0] == "dialogue":
                 if e["paren"] and e["paren"] != prev["paren"]:
                     out += [("paren", f"({e['paren']})", e), ("dialogue", text, e)]
+                elif not join:
+                    out.append(("dialogue", text, e))
                 else:
                     out[-1] = ("dialogue", out[-1][1] + " " + text, out[-1][2])
             else:

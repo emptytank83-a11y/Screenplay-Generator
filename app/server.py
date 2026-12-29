@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import analysis, export, pipeline
+from . import analysis, export, pipeline, sidebyside
 from .core import DATA, ROOT, db, init_db, movie_dir, row
 from .media import probe
 
@@ -121,6 +121,7 @@ def remove(mid: int):
     with db() as c:
         m = movie(c, mid)
         pipeline.stop(mid)
+        sidebyside.stop(mid)
         time.sleep(.3)
         c.execute("DELETE FROM movies WHERE id=?", (mid,))
     shutil.rmtree(movie_dir(mid), ignore_errors=True)
@@ -307,6 +308,41 @@ def do_export(mid: int, fmt: str, native: bool = False, stamps: bool = False, an
             extra = {"reading": extra, "measured": analysis.measure(c, mid, art(mid))}
         data = export.export(c, m, fmt, native, stamps, annotations, extra)
     return Response(data, media_type=export.FORMATS[fmt], headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(m['title'])}.{fmt}"})
+
+
+@app.get("/api/movies/{mid}/sidebyside")
+def side_status(mid: int):
+    return sidebyside.status(mid)
+
+
+@app.post("/api/movies/{mid}/sidebyside")
+def side_start(mid: int, body: dict = Body({})):
+    with db() as c:
+        m = movie(c, mid)
+        d = analysis.load_all(c, mid)
+    play = m["meta"].get("play")
+    if not d[2] or not play or not Path(play).is_file():
+        raise HTTPException(409, "The screenplay has to be finished first")
+    if m["meta"]["duration"] * 1e6 > shutil.disk_usage(DATA).free:  # about 1 MB a second at worst
+        raise HTTPException(507, "Not enough free disk space for this video")
+    if not sidebyside.start(mid, m["meta"], d, bool(body.get("native"))):
+        raise HTTPException(409, "This video is already being made")
+    return {}
+
+
+@app.delete("/api/movies/{mid}/sidebyside")
+def side_stop(mid: int):
+    sidebyside.stop(mid)
+    return {}
+
+
+@app.get("/api/movies/{mid}/sidebyside.mp4")
+def side_file(mid: int):
+    with db() as c:
+        m = movie(c, mid)
+    if not sidebyside.file(mid).exists():
+        raise HTTPException(404, "This video has not been made yet")
+    return FileResponse(sidebyside.file(mid), media_type="video/mp4", filename=f"{m['title']} - film and script.mp4")
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True))

@@ -84,6 +84,7 @@ Also used: fpdf2 (LGPL), FastAPI, cutlet, pypinyin, CATT. Check each licence bef
 | Linking 9,000 synthetic face tracks | 11 s, no mix-ups |
 | Songs | sung passages the speech detector rejects are found: 13.5 minutes in Mayabazar |
 | Interface | playback sync, seeking, search, editing, renaming, bookmarks, timeline, analysis, pause and resume |
+| Side-by-side video | picture, sound and script timing measured on a 5 minute clip, which took 24 seconds to make; no full film yet |
 | Exports | all seven formats; Final Draft files have not been opened in Final Draft |
 
 **Speech and Romanization models.** In a first short test, Hima transcribed four short demo clips

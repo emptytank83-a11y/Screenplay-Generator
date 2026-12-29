@@ -8,9 +8,9 @@
 [hidden]{display:none!important}
 body{margin:0;height:100vh;display:flex;flex-direction:column;overflow:hidden}
 h1,h2,h3,p{margin:0}
-button,select,input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:4px 10px}
+button,select,input,a.button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:4px 10px}
 button{cursor:pointer;white-space:nowrap}
-button:hover{border-color:var(--dim)}
+a.button{text-decoration:none}button:hover,a.button:hover{border-color:var(--dim)}
 button.main{background:var(--accent);border-color:var(--accent);color:#1b1407;font-weight:600}
 button[aria-pressed=true]{background:#3a3d41}
 button:disabled{opacity:.45;cursor:default}

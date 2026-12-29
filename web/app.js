@@ -341,9 +341,24 @@ $("#b-export").onclick = () => {
   modal("export", "Export", `<div style="display:grid;gap:8px"><label class="check"><input type="checkbox" id="x-s"> Timestamps</label><label class="check"><input type="checkbox" id="x-a"> Analysis notes</label>
     <label class="check"><input type="checkbox" id="x-n"${mode == "native" ? " checked" : ""}> Dialogue in native script</label></div>
     <div class="rowx">${[["pdf", "PDF"], ["fdx", "Final Draft"], ["fountain", "Fountain"], ["txt", "Plain text"], ["json", "JSON"], ["srt", "SRT"], ["vtt", "VTT"]].map(([f, n]) => `<button data-f="${f}">${n}</button>`).join(" ")}</div>
-    <p style="color:var(--dim)">Subtitles always carry times. JSON always carries times, both scripts and confidence.</p>`);
+    <p style="color:var(--dim)">Subtitles always carry times. JSON always carries times, both scripts and confidence.</p>
+    <h3>Film and script, side by side</h3><p>One MP4 to watch anywhere: the film on the left, the script moving with it on the right.</p><div class="rowx" id="side" aria-live="polite"></div>`);
+  showSide();
   $("#dlg-in").querySelectorAll("[data-f]").forEach(b => b.onclick = () => location.href = `/api/movies/${mid}/export/${b.dataset.f}?stamps=${$("#x-s").checked}&annotations=${$("#x-a").checked}&native=${$("#x-n").checked}`);
 };
+
+let sideTimer = 0;
+const showSide = attempt(async () => {
+  clearTimeout(sideTimer);
+  const id = mid, s = await api(`movies/${id}/sidebyside`), box = $("#side");
+  if (id != mid || !dlg.open || dlg.dataset.k != "export" || !box) return;
+  const make = n => `<button data-side="POST">${n}</button>`;
+  box.innerHTML = s.state == "running" ? `<progress max="1" value="${s.progress}" aria-label="Making the video"></progress> ${Math.floor(s.progress * 100)}% <button data-side="DELETE">Cancel</button>`
+    : s.state == "done" ? `<a class="button" href="/api/movies/${id}/sidebyside.mp4">Download MP4</a> ${make("Make again")} <span style="color:var(--dim)">${(s.size / 1e6).toFixed(0)} MB, made ${esc(new Date(s.made * 1000).toLocaleString())}. Later edits need a new one.</span>`
+    : (s.error ? `<span class="bad">${esc(s.error)}</span> ` : "") + make("Make video");
+  box.querySelectorAll("[data-side]").forEach(b => b.onclick = attempt(async () => { b.disabled = true; try { await api(`movies/${id}/sidebyside`, b.dataset.side, b.dataset.side == "POST" ? { native: $("#x-n").checked } : undefined); } finally { showSide(); } }));
+  if (s.state == "running") sideTimer = setTimeout(showSide, 1000);
+});
 
 $("#b-analysis").onclick = attempt(async () => {
   const { measured: m, reading: r } = await api(`movies/${mid}/analysis`), S = n => D.scenes.find(s => s.n == n), go = n => S(n) ? `<button class="link" data-go="${S(n).start}">scene ${n}</button>` : n;

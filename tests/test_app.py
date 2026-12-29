@@ -2,7 +2,9 @@
 Run: python -m tests.test_app"""
 import json
 import os
+import subprocess
 import tempfile
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -10,8 +12,10 @@ os.environ["WORKSTATION_DATA"] = TMP.name
 
 from fastapi.testclient import TestClient
 
-from app import characters as C, export as X, screenplay as S, server, verify as V
+from app import characters as C, export as X, screenplay as S, server, sidebyside as B, verify as V
+from app.analysis import load_all
 from app.core import db, init_db
+from app.media import probe
 
 
 def utt(s, e, spk, who=None, **k):
@@ -164,6 +168,26 @@ def test_exports():
     assert j["elements"][2]["romanized"] == "Vaa." and j["elements"][2]["character"] == "MEERA" and "measured" in j["analysis"]
     assert "00:00:01,000 --> 00:00:02,000\nVaa." in get("srt").text and get("vtt").text.startswith("WEBVTT\n\n00:00:01.000")
     assert get("exe").status_code == 404
+
+
+def test_side_by_side():
+    m, d = seed(), Path(tempfile.mkdtemp())
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x136:r=10:d=30", "-f", "lavfi", "-i", "sine=d=30", "-c:a", "aac", str(d / "f.mp4")], check=True)
+    with db() as c:
+        names, scenes, els = load_all(c, m)
+    rows, span, total = B.layout(X.script(names, scenes, els, join=False), False)
+    path = list(B.follow(els, span, 10, 300))
+    first, second = [e["id"] for e in els if e["type"] == "dialogue"][:2]
+    assert first in path[15][0] and first not in path[21][0] and second in path[27][0], "lit exactly while spoken"
+    assert abs(path[145][1] - (span[[e["id"] for e in els if e["type"] == "dialogue"][3]][0] - B.TOP) * B.ROW) < 200 and path[-1][1] > path[0][1]
+    for native in (False, True):
+        assert B.render(names, scenes, els, {"duration": 30, "fps": 10, "play": str(d / "f.mp4")}, d / "o.mp4", native)
+        i = probe(d / "o.mp4")
+        assert (i["width"], i["height"]) == (1920, 1080) and abs(i["duration"] - 30) < .15 and i["audio"]
+    (d / "o.mp4").unlink()
+    assert B.render(names, scenes, els, {"duration": 30, "fps": 10, "play": str(d / "f.mp4")}, d / "o.mp4", progress=lambda f: f < .3) is False and not list(d.glob("o*"))
+    api = TestClient(server.app, base_url="http://127.0.0.1")
+    assert api.post(f"/api/movies/{m}/sidebyside").status_code == 409 and api.get(f"/api/movies/{m}/sidebyside").json() == {"state": "none"}
 
 
 def test_editing():
