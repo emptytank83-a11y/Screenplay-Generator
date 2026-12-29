@@ -38,6 +38,22 @@ def test_names_need_evidence():
     assert set(got) == {"C1"} and got["C1"][0] == "MEERA"
 
 
+def test_letter_gives_the_name():
+    class Fake:
+        def ask(self, *a, **k):
+            return {"names": [{"label": "C0", "name": "Regina", "line": 0, "how": "letter"}, {"label": "C1", "name": "Regina", "line": 0, "how": "letter"}]}
+    got = C.find_names(Fake(), [("C0", "My dear Regina, I hope you're well.", 1), ("C1", "And?", 2)], [], lambda f: None)
+    assert set(got) == {"C0"} and got["C0"][0] == "REGINA", "only the one who reads it"
+    Fake.ask = lambda *a, **k: {"names": [{"label": "letter", "name": "Regina", "line": 0, "how": "letter"}]}
+    assert set(C.find_names(Fake(), [("C0", "My dear Regina, I hope you're well.", 1)], [], lambda f: None)) == {"C0"}
+    assert C.sex_of("woman, 30s, with a man's hat") == "f" and C.sex_of("male, 40s") == "m" and C.sex_of("40s, hat") is None
+
+
+def test_nameless_people_are_numbered():
+    got = C.number([(("f", 5), "man", 40), (("f", 2), "man", 3), (("f", 1), "woman", 9), (("v", 7), "voice", 1), (("f", 8), "unknown", 2)])
+    assert got == {("f", 2): "MAN 1", ("f", 5): "MAN 2", ("f", 1): "WOMAN 1", ("v", 7): "VOICE 1", ("f", 8): "PERSON 1"}
+
+
 def shot(i, a, b, how="cut"):
     return {"i": i, "start": a, "end": b, "in": how, "luma": 90}
 
@@ -61,6 +77,26 @@ def test_filler_removed():
     assert S.tokens("P1 stands still, expression neutral.", [1], {1: 5}) == "{c5} stands still."
     assert S.tokens("P1 runs. the camera follows her movement closely.", [1], {1: 5}) == "{c5} runs."
     assert S.tokens("P1 waves", [1], {1: 5}) == "{c5} waves."
+
+
+def test_repeated_description_is_cut():
+    old = "A man in a dark suit enters carrying a blue bag. A woman in a hat stands facing him."
+    assert S.faithful("P2 enters, carrying a blue bag.", old) and S.faithful("", old)
+    assert not S.faithful("P2 enters angrily, carrying a blue bag.", old), "invented words are refused"
+    vis = [beat(0, 0, 5, "P1 stands at a desk.", "x", [1]), beat(1, 5, 9, "P1 stands at a desk.", "x", [1]), beat(2, 9, 12, "P1 lifts a bag.", "x", [1])]
+    class Fake:
+        def ask(self, *a, **k):
+            return {"lines": [{"line": 0, "text": ""}, {"line": 1, "text": ""}, {"line": 2, "text": "P1 steals a bag."}]}
+    assert S.edit(Fake(), vis, [(0, 3)]) == {0: "P1 stands at a desk.", 1: "", 2: "P1 lifts a bag."}
+    assert S.pronouns("{c1} lifts a bag. {c1} smiles.", {1: "man"}) == "{c1} lifts a bag. He smiles."
+    assert S.pronouns("Desk, chairs. {c1} stands. {c1} waves.", {1: "man"}) == "Desk, chairs. {c1} stands. He waves."
+    assert S.pronouns("{c1} waves. {c2} waves.", {1: "man", 2: "man"}) == "{c1} waves. {c2} waves."
+
+
+def test_one_cue_while_somebody_keeps_talking():
+    e = lambda t, who=1, **k: {"type": "dialogue", "start": t, "end": t + 1, "char_id": who, "ext": None, "paren": None, "roman": f"Line {t}.", "scene_id": 1, "data": {}, **k}
+    got = [b[:2] for b in X.script({1: "MAN 1", 2: "WOMAN 1"}, [{"id": 1, "n": 1}], [e(1), e(9, ext="O.S."), e(11, paren="whispering"), e(13, 2)])]
+    assert got == [("character", "MAN 1"), ("dialogue", "Line 1. Line 9."), ("paren", "(whispering)"), ("dialogue", "Line 11."), ("character", "WOMAN 1"), ("dialogue", "Line 13.")]
 
 
 def film():

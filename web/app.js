@@ -92,8 +92,8 @@ function dialogueHTML(e) {
 function elementHTML(e, prev) {
   const weak = e.status == "needs_review" ? " weak" : "", t = `<span class="t">${tc(e.start)}</span>`;
   if (e.type != "dialogue") return `<div class="el ${e.type}${weak}" data-id="${e.id}">${t}<span class="body">${esc(lineOf(e))}</span></div>`;
-  const join = prev && prev.type == "dialogue" && prev.char_id && prev.char_id == e.char_id && prev.ext == e.ext && prev.paren == e.paren && e.start - prev.end < 2.5;
-  return `<div class="el dialogue${weak}${join ? " join" : ""}" data-id="${e.id}">${t}<div class="cue">${esc(names[e.char_id] || "UNKNOWN SPEAKER")}${e.ext ? ` (${esc(e.ext)})` : ""}</div>${e.paren ? `<div class="par">(${esc(e.paren)})</div>` : ""}<div class="say body">${dialogueHTML(e)}</div></div>`;
+  const join = prev && prev.type == "dialogue" && prev.char_id && prev.char_id == e.char_id;
+  return `<div class="el dialogue${weak}${join ? " join" : ""}" data-id="${e.id}">${t}<div class="cue">${esc(names[e.char_id] || "UNKNOWN SPEAKER")}${e.ext ? ` (${esc(e.ext)})` : ""}</div>${e.paren && !(join && prev.paren == e.paren) ? `<div class="par">(${esc(e.paren)})</div>` : ""}<div class="say body">${dialogueHTML(e)}</div></div>`;
 }
 function render() {
   const g = {}; D.elements.forEach(e => (g[e.scene_id] ??= []).push(e));
@@ -325,10 +325,10 @@ $("#dlg-in").onclick = attempt(async e => {
 });
 
 $("#b-people").onclick = () => {
-  const by = { user: "Named by you", dialogue: "Name heard in dialogue", appearance: "Described by appearance, name unknown", voice: "Heard but not matched to a face" };
+  const by = { user: "Named by you", dialogue: "Name heard in dialogue", appearance: "Name not heard yet", voice: "Heard but not matched to a face" };
   modal("people", "Characters", `<p>A new name replaces the old one everywhere. Give two entries the same name to merge them.</p>` + ranked().map(id => D.characters.find(c => c.id == id)).map(c => {
     const l = D.elements.filter(e => e.char_id == c.id), ev = c.data.evidence?.[0];
-    return `<div class="person">${c.data.crop ? `<img src="/api/movies/${mid}/face/${esc(c.data.crop)}" alt="">` : `<span class="none"></span>`}<input value="${esc(c.name)}" data-c="${c.id}" aria-label="Name"><small>${by[c.named_by] || ""}${ev ? `: <button class="link" data-go="${ev.t}">“${esc(ev.line)}”</button>` : ""}<br>${l.length} line${l.length == 1 ? "" : "s"}${c.data.screen ? `, on screen ${tc(c.data.screen)}` : ""}</small></div>`;
+    return `<div class="person">${c.data.crop ? `<img src="/api/movies/${mid}/face/${esc(c.data.crop)}" alt="">` : `<span class="none"></span>`}<input value="${esc(c.name)}" data-c="${c.id}" aria-label="Name"><small>${by[c.named_by] || ""}${c.named_by == "appearance" && c.data.look ? `: ${esc(c.data.look)}` : ""}${ev ? `: <button class="link" data-go="${ev.t}">“${esc(ev.line)}”</button>` : ""}<br>${l.length} line${l.length == 1 ? "" : "s"}${c.data.screen ? `, on screen ${tc(c.data.screen)}` : ""}</small></div>`;
   }).join(""));
   $("#dlg-in").querySelectorAll("[data-c]").forEach(i => i.onchange = attempt(async () => {
     const id = i.dataset.c;

@@ -20,7 +20,7 @@ def tc(t, sep=None):
 
 def script(names, scenes, els, native=False, stamps=False, notes=None):
     """Flatten to printable blocks: (kind, text, element). First mention of a character in action is in capitals.
-    Neighbouring lines of one speaker share a cue; a speaker who resumes after action gets (CONT'D)."""
+    A speaker who simply keeps talking keeps one cue; a speaker who resumes after action gets (CONT'D)."""
     out, last_char, prev, scene = [], None, None, None
     num = {s["id"]: s["n"] for s in scenes}
     for e in els:
@@ -33,9 +33,11 @@ def script(names, scenes, els, native=False, stamps=False, notes=None):
         elif e["type"] == "dialogue":
             name = names.get(e["char_id"], "UNKNOWN SPEAKER")
             text = (e["native"] if native else e["roman"]) or ""
-            if prev and prev["type"] == "dialogue" and prev["char_id"] == e["char_id"] and prev["ext"] == e["ext"] and e["char_id"] is not None \
-                    and prev["paren"] == e["paren"] and e["start"] - prev["end"] < 2.5 and out[-1][0] == "dialogue" and len(out[-1][1]) < 400:
-                out[-1] = ("dialogue", out[-1][1] + " " + text, out[-1][2])
+            if prev and prev["type"] == "dialogue" and prev["char_id"] == e["char_id"] and e["char_id"] is not None and out[-1][0] == "dialogue":
+                if e["paren"] and e["paren"] != prev["paren"]:
+                    out += [("paren", f"({e['paren']})", e), ("dialogue", text, e)]
+                else:
+                    out[-1] = ("dialogue", out[-1][1] + " " + text, out[-1][2])
             else:
                 cue = name + (f" ({e['ext']})" if e["ext"] else "") + (" (CONT'D)" if last_char == e["char_id"] and e["char_id"] is not None else "")
                 out.append(("character", st + cue, e))

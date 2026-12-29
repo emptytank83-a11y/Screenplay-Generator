@@ -70,7 +70,7 @@ header h1{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;
 .el .cue{margin-left:22ch}
 .el .par{margin-left:16ch;width:25ch}
 .el .say{margin-left:10ch;width:35ch}
-.el.join{margin-top:0}.el.join .cue{display:none}.el.join .par{display:none}
+.el.join{margin-top:0}.el.join .cue{display:none}
 .el .t{position:absolute;left:-13ch;font:11px/1.6 Consolas,monospace;color:var(--ink-dim);opacity:0}
 .el:hover .t,.el.now .t,.el.heading .t{opacity:1}
 .el.weak::before{content:"";position:absolute;left:-1.6ch;top:1px;bottom:1px;width:3px;background:var(--flag)}

@@ -29,6 +29,18 @@ LOOK_PROMPT = """The first {k} picture(s) come from the end of one part of a fil
 Reverse angles, close-ups and cutaways inside one room are the same place. Does the story move to a different place, or clearly to another time?"""
 
 
+EDIT_PROMPT = """You edit the action lines of a screenplay scene. Each line below was written from a different camera shot by somebody who had not
+read the others, so they say the same things again and again. Go through the lines in order. For each, give text: only what is NEW and VISIBLE.
+Keep: movements, gestures, objects picked up, handed over, opened or shown, entrances, exits, strong emotions on a face.
+Cut: people who stand, sit, face or look at each other, talk, listen or are in conversation, once an earlier line has placed them there. Cut clothes,
+looks and furniture. When nothing is left, text is "".
+Line {first} opens the scene: keep who is there and where they are.
+Write people by their P-label. If a line says "a man" or "a woman" and exactly one labelled person listed for that line fits, use the label.
+Never add anything the line does not say, and never guess what people think or feel.
+Already in the scene: {before}
+{lines}"""
+
+
 def appearance(ctx, vis):
     """Colour signature of each shot, to recognise a return to the same camera setup."""
     sig = {}
@@ -82,6 +94,50 @@ def words(s):
 def repeats(text, earlier):
     w = words(text)
     return not w or any(len(w & e) / len(w | e) > .55 for e in earlier)
+
+
+FREE = set("he she they him them it its their someone who then as with from into onto up down for by an be are was one other another man woman".split())
+
+
+def faithful(new, old):
+    """An edited line may drop, shorten and use labels, but every word that carries meaning must come from the original."""
+    src = {w[:4] for w in re.findall(r"[a-z]+", old.lower())}
+    said = re.findall(r"[a-z]+", re.sub(r"\bP\d+\b", "", new).lower())
+    return all(w in FREE or len(w) < 3 or w[:4] in src for w in words(" ".join(said)))
+
+
+def edit(llm, vis, spans, progress=lambda f: None):
+    """{beat: action line} with everything the scene has already said taken out."""
+    out, step = {}, 16
+    for n, (a, b) in enumerate(spans):
+        bs, kept = [x for x in vis if a <= x["shot"] < b and (x.get("action") or "").strip()], []
+        for c in range(0, len(bs), step):
+            part = bs[c:c + step]
+            who = lambda x: "; ".join(f"{p['label']} = {p['look']}" for p in x.get("people", []) if re.fullmatch(r"P\d+", p["label"]) and int(p["label"][1:]) in x["ids"])
+            r = llm.ask(EDIT_PROMPT.format(first=bs[0]["i"], before=" ".join(kept[-6:]) or "nothing yet",
+                                           lines="\n".join(f"[{x['i']}] ({who(x) or 'nobody labelled'}) {x['action'].strip()}" for x in part)),
+                        obj(lines=arr(obj(line={"type": "integer"}, text=STR), len(part))), max_tokens=1800) or {"lines": []}
+            got = {l["line"]: l["text"].strip() for l in r["lines"]}
+            for x in part:
+                t = got.get(x["i"], x["action"])
+                if not faithful(t, x["action"]) or {int(p) for p in re.findall(r"\bP(\d+)\b", t)} - set(x["ids"]) or not t and x is bs[0]:
+                    t = x["action"]
+                out[x["i"]] = t
+                if t:
+                    kept.append(t)
+        progress((n + 1) / len(spans))
+    return out
+
+
+def pronouns(text, sex):
+    """"{c1} opens the bag. {c1} smiles." -> "{c1} opens the bag. He smiles." Only where nobody else could be meant."""
+    who = set(re.findall(r"\{c(\d+)\}", text))
+    if len(who) != 1:
+        return text
+    c = int(who.pop())
+    word = {"man": "He", "boy": "He", "woman": "She", "girl": "She"}.get(sex.get(c))
+    start = text.index("}") + 1  # the first mention keeps the name
+    return text[:start] + re.sub(r"(?<=[.!?] )\{c%d\}(?! ?')" % c, word, text[start:]) if word else text
 
 
 def tokens(text, ids, face_char):
@@ -155,8 +211,9 @@ def scene_picks(llm, shots, vis, facts, progress):
     return picks
 
 
-def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char):
-    """Pure assembly: returns [(scene, [elements])]."""
+def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, people={}):
+    """Pure assembly: returns [(scene, [elements])]. people: {character: {"sex", "look"}}"""
+    sex = {c: p.get("sex") for c, p in people.items()}
     by_shot = defaultdict(list)
     for b in vis:
         by_shot[b["shot"]].append(b)
@@ -204,7 +261,7 @@ def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char):
                 els.append({"type": "action", "start": x["start"], "end": x["end"], "text": x["environment"].strip().rstrip(".").capitalize() + ".", "conf": .6,
                             "data": {"beat": x["i"], "intro": [], "talking": False}})
                 first = False
-            elif act and (first or montage or fresh or not (x.get("talking_only") or bridged)) and (first or not repeats(act, recent[-4:])):
+            elif act and (first or montage or fresh or not (x.get("talking_only") or bridged)) and (first or not repeats(act, recent[-8:])):
                 text = tokens(act, ids, face_char)
                 if not text:
                     continue
@@ -213,6 +270,10 @@ def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char):
                     text = tokens(env[:1].upper() + env[1:], ids, face_char) + " " + text
                 new = [c for c in dict.fromkeys(int(c) for c in re.findall(r"\{c(\d+)\}", text)) if c not in introduced]
                 introduced.update(new)
+                text = pronouns(text, sex)
+                for c in new:  # described once, on first appearance
+                    if people.get(c, {}).get("look"):
+                        text = text.replace("{c%d}" % c, "{c%d} (%s)" % (c, people[c]["look"]), 1)
                 els.append({"type": "action", "start": x["start"], "end": x["end"], "text": text, "conf": .6,
                             "data": {"beat": x["i"], "intro": new, "talking": bool(x.get("talking_only"))}})
                 first = False
@@ -270,9 +331,11 @@ def stage(ctx):
     facts = boundary_facts(shots, lines, appearance(ctx, vis))
     with LLM(ctx) as llm:
         picks = scene_picks(llm, shots, vis, facts, lambda f: ctx.progress(.6 * f, "Grouping shots into scenes"))
-        look_across(ctx, llm, shots, vis, facts, picks, lambda f: ctx.progress(.6 + .35 * f, "Checking scene breaks against the picture"))
-    spans = split_scenes(shots, facts, picks)
-    result = compose(ctx, shots, vis, lines, sounds, spans, picks, face_char)
+        look_across(ctx, llm, shots, vis, facts, picks, lambda f: ctx.progress(.6 + .2 * f, "Checking scene breaks against the picture"))
+        spans = split_scenes(shots, facts, picks)
+        new = edit(llm, vis, spans, lambda f: ctx.progress(.8 + .18 * f, "Removing repeated description"))
+    people = {r["id"]: json.loads(r["data"]) for r in ctx.db.execute("SELECT id,data FROM characters WHERE movie_id=?", (ctx.id,))}
+    result = compose(ctx, shots, [{**b, "action": new.get(b["i"], b.get("action"))} for b in vis], lines, sounds, spans, picks, face_char, people)
     c = ctx.db
     c.execute("BEGIN")
     c.execute("DELETE FROM elements WHERE movie_id=?", (ctx.id,))

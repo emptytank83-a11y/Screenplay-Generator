@@ -65,6 +65,7 @@ def supported(name, line):
 NAME_PROMPT = """Dialogue from a film. Every line shows [line number] SPEAKER: words. Dialogue may be in any language, written in Latin letters.
 Find where a SPEAKER's own proper name is revealed:
 - "self": the speaker states their own name in that line.
+- "letter": the speaker reads aloud a letter or message written to them, and it greets them by name ("My dear Meera, I hope...").
 - "addressed": somebody else calls them by name. "label" is the person being spoken to, normally whoever speaks right before or after.
 Only proper names of people (Meera, Mr. Dyle). Never kinship words, titles alone, pronouns, or people who are only talked about.
 Return an empty list when unsure.
@@ -76,20 +77,23 @@ def find_names(llm, lines, credits, progress):
     """{key: [(name, score, line)]}. lines: [(key label, roman text, element time)]"""
     votes = defaultdict(lambda: defaultdict(lambda: [0, []]))
     labels = {l for l, _, _ in lines}
-    schema = obj(names=arr(obj(label=STR, name=STR, line={"type": "integer"}, how=enum("self", "addressed")), 12))
+    schema = obj(names=arr(obj(label=STR, name=STR, line={"type": "integer"}, how=enum("self", "letter", "addressed")), 12))
     step = 60
     for a in range(0, len(lines), step - 10):
         part = lines[a:a + step]
         r = llm.ask(NAME_PROMPT.format(lines="\n".join(f"[{a + i}] {l}: {t}" for i, (l, t, _) in enumerate(part))), schema, max_tokens=900)
         for n in (r or {}).get("names", []):
             i = n["line"]
+            if n["how"] == "letter" and n["label"] not in labels and a <= i < a + len(part):
+                n["label"] = lines[i][0]  # the reader of the line, whatever the model wrote in this field
             if not (a <= i < a + len(part)) or n["label"] not in labels or len(n["name"]) < 2 or not supported(n["name"], lines[i][1]):
                 continue
-            if (n["how"] == "self") != (lines[i][0] == n["label"]):
-                continue  # you do not address yourself, and only you introduce yourself
+            own = n["how"] in ("self", "letter")
+            if own != (lines[i][0] == n["label"]):
+                continue  # you do not address yourself, and only you introduce yourself or read your own letter
             v = votes[n["label"]][n["name"].strip().upper()]
             if i not in v[1]:
-                v[0] += 2 if n["how"] == "self" else 1
+                v[0] += 2 if own else 1
                 v[1].append(i)
         progress(min(1, (a + step) / max(1, len(lines))))
     out = {}
@@ -104,6 +108,22 @@ def find_names(llm, lines, credits, progress):
     for label, (name, score, where) in sorted(out.items(), key=lambda q: -q[1][1]):
         taken.setdefault(name, label)  # one name, one person: strongest evidence wins
     return {l: v for l, v in out.items() if taken[v[0]] == l}
+
+
+def number(people):
+    """MAN 1, WOMAN 1, MAN 2... for people whose name the film never gives, counted in order of first appearance.
+    people: [(key, sex or "voice", first time)]"""
+    count, out = Counter(), {}
+    for k, sex, _ in sorted(people, key=lambda p: p[2]):
+        word = {"man": "MAN", "woman": "WOMAN", "boy": "BOY", "girl": "GIRL", "voice": "VOICE"}.get(sex, "PERSON")
+        count[word] += 1
+        out[k] = f"{word} {count[word]}"
+    return out
+
+
+def sex_of(look):
+    m = re.search(r"\b(woman|female|girl|lady|man|male|boy)\b", look.lower())
+    return m and ("f" if m[1] in ("woman", "female", "girl", "lady") else "m")
 
 
 def unique(name, used):
@@ -148,7 +168,10 @@ def stage(ctx):
     keys = [k for k, _ in speaks.most_common()] + [("f", f) for f, _ in screen.most_common() if ("f", f) not in speaks and f in named_in_action]
     credits = [w for b in vis if b.get("text_kind") == "credits" for w in re.findall(r"[A-Z][\w.'-]+(?: [A-Z][\w.'-]+)*", b["on_screen_text"])]
 
-    chars, used = [], set()
+    first = {}
+    for k, t in [(tuple(u["who"]), u["start"]) for u in utts if u["who"]] + [(("f", t["face"]), t["start"]) for t in tracks if t["face"]]:
+        first[k] = min(t, first.get(k, t))
+    chars, used, nameless = [], set(), []
     if keys:
         with LLM(ctx) as llm:
             tag = {k: f"C{i}" for i, k in enumerate(keys)}
@@ -159,19 +182,30 @@ def stage(ctx):
                 info = {"key": k, "screen": round(screen[k[1]], 1) if k[0] == "f" else 0, "speech": round(speaks[k], 1),
                         "crop": best[k[1]]["crop"] if k[0] == "f" else None, "looks": looks.get(k[1], [])[:6] if k[0] == "f" else [],
                         "voices": [s for s, (f, _) in vf.items() if k == ("f", f)] if k[0] == "f" else [k[1]]}
+                if k[0] == "f":
+                    im = [cv2.resize(cv2.imread(str(ctx.path("faces") / info["crop"])), (256, 256))]
+                    sex = (llm.ask("Is the person in this film still a man, a woman, a boy or a girl? Answer unknown only if the face cannot be made out.",
+                                   obj(sex=enum("man", "woman", "boy", "girl", "unknown")), im, max_tokens=20) or {}).get("sex", "unknown")
+                    fits = [n for n in info["looks"] if sex == "unknown" or sex_of(n) == sex_of(sex)]  # some notes are about whoever stood beside them
+                    r = llm.ask("Describe this film character for a screenplay, from visible features only. look: approximate age, then one or two "
+                                'lasting features and the clothing, under 9 words, without saying man or woman, such as "40s, mustache, dark suit". '
+                                "Seen elsewhere in the film as: " + ("; ".join(fits) or "no notes"), obj(look=STR), im, max_tokens=60) or {}
+                    info["sex"], info["look"] = sex, re.sub(r"[(){}]", "", r.get("look", "")).strip(" .")[:70]
                 if found:
                     name, by = found[0], "dialogue"
                     info["evidence"] = [{"t": lines[w][2], "line": lines[w][1]} for w in found[2]]
                 elif k[0] == "f":
-                    im = cv2.imread(str(ctx.path("faces") / info["crop"]))
-                    r = llm.ask("Give this unnamed film character a short screenplay label of 2 to 4 words from visible features only, such as "
-                                "YOUNG WOMAN IN SARI, BEARDED MAN, BOY WITH CAP. Seen elsewhere in the film as: "
-                                + ("; ".join(info["looks"]) or "no notes"), obj(label=STR), [cv2.resize(im, (256, 256))], max_tokens=40)
-                    name, by = re.sub(r"[^A-Z0-9 '-]", "", ((r or {}).get("label") or "PERSON").upper()).strip()[:40] or "PERSON", "appearance"
+                    name, by = None, "appearance"
                 else:
-                    name, by = f"VOICE {k[1] + 1}", "voice"
-                chars.append((k, unique(name, used), by, info))
+                    name, by = None, "voice"
+                if name:
+                    name = unique(name, used)
+                else:
+                    nameless.append((k, info.get("sex", "voice"), first.get(k, 0)))
+                chars.append((k, name, by, info))
                 ctx.progress(.6 + .4 * (i + 1) / len(keys), f"{i + 1} of {len(keys)} characters")
+    label = number(nameless)
+    chars = [(k, name or label[k], by, info) for k, name, by, info in chars]
     ctx.db.execute("DELETE FROM characters WHERE movie_id=?", (ctx.id,))
     ids = {}
     for k, name, by, info in chars:

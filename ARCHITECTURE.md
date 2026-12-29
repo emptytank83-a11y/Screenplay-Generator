@@ -38,8 +38,8 @@ function that writes the same file. The queue is a SQLite table and survives a r
   sends the line to review with both readings.
 - **Scene breaks are proposed from text and settled by pictures.** The model labels each shot's place, then compares the
   frames on both sides of each proposed break. A shot matching an earlier camera setup never starts a scene.
-- **Unknown stays unknown.** No name is given without it being heard in dialogue; otherwise a character is described by
-  looks. Headings omit a time of day that cannot be seen. (O.S.) is only written when nobody unidentified is in shot.
+- **Unknown stays unknown.** No name is given without it being heard in dialogue; otherwise a character is
+  MAN 1, WOMAN 1 and so on. Headings omit a time of day that cannot be seen. (O.S.) is only written when nobody unidentified is in shot.
 - **Confidence is the weakest check**, not an average. Below 0.6 a line goes to review.
 
 To add a romanizer, write `fn(text) -> (roman, confidence)` and register it in `MODULES` in `app/romanize.py`.
