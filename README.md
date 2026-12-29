@@ -11,6 +11,10 @@ one-time model download nothing is sent anywhere and no paid service is used.
 |---|---|
 | ![List of characters with faces, editable names and line counts](docs/characters.png) | ![Dialogue share by character, scene lengths, shots and camera moves](docs/analysis.png) |
 
+One of the at most four questions after a movie is done:
+
+![The clip in question, the sentence from the script, and the buttons Correct and Wrong](docs/question.png)
+
 The film and script exported as one video:
 
 ![A frame of the exported video: the film on the left, the moving screenplay on the right](docs/side_by_side.png)
@@ -43,6 +47,8 @@ works. Pausing, or a crash, loses at most the item being worked on.
 
 - Click a line to jump there. Double-click to correct it. A corrected line is marked as approved by you.
 - **Characters**: a new name replaces the old one everywhere; giving two entries the same name merges them.
+- **Quick questions**: after a movie is done, the app asks up to four things it was least sure of, with the clip: correct or wrong. If its second
+  answer is wrong too, you type what is happening. Only the passages concerned are written again.
 - **Review** steps through lines the checks were not satisfied with. The panel under the script says why.
 - **Export** gives PDF, Final Draft, Fountain, text, JSON and subtitles, or one MP4 with the film on the left and the script moving in step on the right.
 - `?` lists the keyboard shortcuts.

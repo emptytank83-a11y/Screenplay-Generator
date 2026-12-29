@@ -4,7 +4,7 @@
 
 ```
 movie ─ ingest ─ shots ─ language ─ transcribe ─ speakers ─ romanize ─┐
-                   └──── faces ─ sounds ─ vision ─────────────────────┴ characters ─ screenplay ─ verify ─ analysis
+                   └──── faces ─ sounds ─ vision ─────────────────────┴ characters ─ story ─ screenplay ─ verify ─ analysis
 ```
 
 | Stage | What it does | Model or tool |
@@ -17,9 +17,10 @@ movie ─ ingest ─ shots ─ language ─ transcribe ─ speakers ─ romanize
 | romanize | original words in Latin letters | IndicXlit, cutlet, pypinyin, CATT, own Korean and Arabic rules, uroman |
 | faces | tracking, identity across the film, lips against sound, camera motion, shot size | YuNet, SFace, LR-ASD, OpenCV |
 | sounds | music, singing, effects, silence | CED-small |
-| vision | what is seen in each beat of a shot | Qwen3.5-9B through llama.cpp |
+| vision | a first impression of each beat of a shot: place, light, titles, looks | Qwen3.5-9B through llama.cpp |
 | characters | faces joined to voices, names from dialogue | rules + Qwen3.5 |
-| screenplay | shots grouped into scenes, elements written | rules + Qwen3.5 |
+| story | long runs of shots watched in order, then the action written and checked claim by claim | Qwen3.5 |
+| screenplay | scenes, headings, dialogue and action put together | rules + Qwen3.5 |
 | verify | four independent checks | Whisper, uroman, Qwen3.5 |
 | analysis | acts, turning points, arcs, kept apart from the script | Qwen3.5; everything else is measured |
 
@@ -36,8 +37,18 @@ function that writes the same file. The queue is a SQLite table and survives a r
   a second, unrelated romanizer; a translation would fail that check.
 - **Two listens.** Indian-language lines are heard by Hima and by Whisper. Other lines are decoded twice. Disagreement
   sends the line to review with both readings.
-- **Scene breaks are proposed from text and settled by pictures.** The model labels each shot's place, then compares the
-  frames on both sides of each proposed break. A shot matching an earlier camera setup never starts a scene.
+- **Story before detail.** A shot on its own is ambiguous: a chopstick looks like a knife, a man from behind like a woman.
+  The model first watches up to 45 beats in order and settles people, props, places and what is imagined. Then it looks
+  again at a few shots with up to four frames a second and writes. This close look is told who, where and with what, but not
+  what the first viewing thought they were doing, because it would repeat a wrong guess.
+- **Wrong claims cause a second look.** Every line is split into claims and checked by a sceptical prompt. If a claim is
+  contradicted, the passage is written again with that fact, and checked again.
+- **At most four questions.** Where the script, the first viewing and the single stills disagree, the model is asked to pick
+  from the picture twice, with the answers in both orders. Points it wavers on become questions, and so does an object the
+  whole viewing saw differently. An answer rewrites just
+  the passages it touches; lines the user edited are left alone.
+- **Scene breaks are proposed by the story and settled by pictures.** Where speech runs over a
+  proposed break, the model compares the frames on both sides. A shot matching an earlier camera setup never starts a scene.
 - **Unknown stays unknown.** No name is given without it being heard in dialogue; otherwise a character is
   MAN 1, WOMAN 1 and so on. Headings omit a time of day that cannot be seen. (O.S.) is only written when nobody unidentified is in shot.
 - **Confidence is the weakest check**, not an average. Below 0.6 a line goes to review.
@@ -70,7 +81,8 @@ Also used: fpdf2 (LGPL), FastAPI, cutlet, pypinyin, CATT. Check each licence bef
 
 - Faces seen only from behind or in the dark cannot be linked to a voice. A voice never seen speaking stays "VOICE n".
 - Similar-looking or heavily made-up people may be merged or split. Merge or reassign them in the interface.
-- The vision model misses and misnames small things. The second look catches some of this, not all.
+- The vision model misses and misnames small things. The checks and questions catch some of this, not all: a mistake the
+  model is sure about is not asked about.
 - Cantonese, Persian and Hebrew go through uroman. Unwritten vowels are lost, and the confidence is lowered to say so.
 - Shot size is measured from faces, so shots without a face have none.
 - Redoing the characters stage or anything before it discards names you gave; the app asks first.
@@ -84,6 +96,7 @@ Also used: fpdf2 (LGPL), FastAPI, cutlet, pypinyin, CATT. Check each licence bef
 | Linking 9,000 synthetic face tracks | 11 s, no mix-ups |
 | Songs | sung passages the speech detector rejects are found: 13.5 minutes in Mayabazar |
 | Interface | playback sync, seeking, search, editing, renaming, bookmarks, timeline, analysis, pause and resume |
+| Story step and questions | three clips of 1 to 5 minutes; answering two questions corrected an object and a scene heading in 52 s. The story step took about as long as the clip or up to four times longer; no full film yet |
 | Side-by-side video | picture, sound and script timing measured on a 5 minute clip, which took 24 seconds to make; no full film yet |
 | Exports | all seven formats; Final Draft files have not been opened in Final Draft |
 

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from .llm import LLM, SLOTS, STR, arr, enum, obj
+from .llm import LLM, SLOTS, enum, obj
 
 LANGS = {"en": "English", "ta": "Tamil", "hi": "Hindi", "te": "Telugu", "ml": "Malayalam", "kn": "Kannada", "bn": "Bengali", "mr": "Marathi",
          "gu": "Gujarati", "pa": "Punjabi", "ur": "Urdu", "ja": "Japanese", "ko": "Korean", "zh": "Mandarin", "yue": "Cantonese", "ar": "Arabic",
@@ -15,30 +15,8 @@ LANGS = {"en": "English", "ta": "Tamil", "hi": "Hindi", "te": "Telugu", "ml": "M
          "he": "Hebrew", "el": "Greek", "th": "Thai", "vi": "Vietnamese", "id": "Indonesian", "pl": "Polish", "nl": "Dutch", "sv": "Swedish",
          "uk": "Ukrainian", "as": "Assamese", "or": "Odia", "ne": "Nepali", "si": "Sinhala", "la": "Latin"}
 
-SCENE_PROMPT = """You are breaking a film into narrative scenes. A new scene starts when the story moves to another place or jumps in time.
-A cut between people talking in the same place is NOT a new scene. Shots marked (same) look like recent shots; shots marked (speech runs over) share
-one line of dialogue with the shot before. Descriptions come from a small vision model and may name the same room differently: use judgement.
-{context}
-Shots {a} to {b}:
-{lines}
-
-Go through every shot from {a} to {b} in order. place: 1 to 4 words in English, specific but only what the shots show, and identical wording
-for every shot in the same place. new_scene: true where the place or time changes from the shot before."""
-
 LOOK_PROMPT = """The first {k} picture(s) come from the end of one part of a film, the last {m} from what follows directly after a cut.
 Reverse angles, close-ups and cutaways inside one room are the same place. Does the story move to a different place, or clearly to another time?"""
-
-
-EDIT_PROMPT = """You edit the action lines of a screenplay scene. Each line below was written from a different camera shot by somebody who had not
-read the others, so they say the same things again and again. Go through the lines in order. For each, give text: only what is NEW and VISIBLE.
-Keep: movements, gestures, objects picked up, handed over, opened or shown, entrances, exits, strong emotions on a face.
-Cut: people who stand, sit, face or look at each other, talk, listen or are in conversation, once an earlier line has placed them there. Cut clothes,
-looks and furniture. When nothing is left, text is "".
-Line {first} opens the scene: keep who is there and where they are.
-Write people by their P-label. If a line says "a man" or "a woman" and exactly one labelled person listed for that line fits, use the label.
-Never add anything the line does not say, and never guess what people think or feel.
-Already in the scene: {before}
-{lines}"""
 
 
 def appearance(ctx, vis):
@@ -96,39 +74,6 @@ def repeats(text, earlier):
     return not w or any(len(w & e) / len(w | e) > .55 for e in earlier)
 
 
-FREE = set("he she they him them it its their someone who then as with from into onto up down for by an be are was one other another man woman".split())
-
-
-def faithful(new, old):
-    """An edited line may drop, shorten and use labels, but every word that carries meaning must come from the original."""
-    src = {w[:4] for w in re.findall(r"[a-z]+", old.lower())}
-    said = re.findall(r"[a-z]+", re.sub(r"\bP\d+\b", "", new).lower())
-    return all(w in FREE or len(w) < 3 or w[:4] in src for w in words(" ".join(said)))
-
-
-def edit(llm, vis, spans, progress=lambda f: None):
-    """{beat: action line} with everything the scene has already said taken out."""
-    out, step = {}, 16
-    for n, (a, b) in enumerate(spans):
-        bs, kept = [x for x in vis if a <= x["shot"] < b and (x.get("action") or "").strip()], []
-        for c in range(0, len(bs), step):
-            part = bs[c:c + step]
-            who = lambda x: "; ".join(f"{p['label']} = {p['look']}" for p in x.get("people", []) if re.fullmatch(r"P\d+", p["label"]) and int(p["label"][1:]) in x["ids"])
-            r = llm.ask(EDIT_PROMPT.format(first=bs[0]["i"], before=" ".join(kept[-6:]) or "nothing yet",
-                                           lines="\n".join(f"[{x['i']}] ({who(x) or 'nobody labelled'}) {x['action'].strip()}" for x in part)),
-                        obj(lines=arr(obj(line={"type": "integer"}, text=STR), len(part))), max_tokens=1800) or {"lines": []}
-            got = {l["line"]: l["text"].strip() for l in r["lines"]}
-            for x in part:
-                t = got.get(x["i"], x["action"])
-                if not faithful(t, x["action"]) or {int(p) for p in re.findall(r"\bP(\d+)\b", t)} - set(x["ids"]) or not t and x is bs[0]:
-                    t = x["action"]
-                out[x["i"]] = t
-                if t:
-                    kept.append(t)
-        progress((n + 1) / len(spans))
-    return out
-
-
 def pronouns(text, sex):
     """"{c1} opens the bag. {c1} smiles." -> "{c1} opens the bag. He smiles." Only where nobody else could be meant."""
     who = set(re.findall(r"\{c(\d+)\}", text))
@@ -157,12 +102,12 @@ def heading(sc):
 
 
 def look_across(ctx, llm, shots, vis, facts, picks, progress):
-    """Settle every proposed boundary by looking at the frames on both sides of the cut."""
+    """Settle the doubtful boundaries by looking at the frames on both sides of the cut."""
     frame = {}
     for b in vis:
         if not b.get("black"):
             frame.setdefault(b["shot"], b["i"])
-    todo = [i for i in picks if i > 0]
+    todo = [i for i in picks if i > 0 and facts[i]["over"]]  # the story saw everything in order; only a cut under running speech is doubtful
     def ask(i):
         before, after = [j for j in range(max(0, i - 3), i) if j in frame], [j for j in range(i, min(len(shots), i + 2)) if j in frame]
         ims = [cv2.imread(str(ctx.path("frames") / f"{frame[j]}_0.jpg")) for j in before + after]
@@ -177,43 +122,31 @@ def look_across(ctx, llm, shots, vis, facts, picks, progress):
             progress(n / len(todo))
 
 
-def scene_picks(llm, shots, vis, facts, progress):
-    by = defaultdict(list)
-    for b in vis:
-        by[b["shot"]].append(b)
-    def line(i):
-        bs = by[i]
-        loc, _ = vote([(f"{b.get('setting', '')} {b.get('location', '')}".strip().upper(), b["end"] - b["start"]) for b in bs])
-        tod, _ = vote([(b.get("time_of_day"), 1) for b in bs])
-        who = sorted({f"P{x}" for b in bs for x in b.get("ids", [])})
-        marks = " (same)" * facts[i]["same"] + " (speech runs over)" * facts[i]["over"] + (f" ({shots[i]['in']})" if shots[i]["in"] in ("dissolve", "fade") else "")
-        act = "black screen" if all(b.get("black") for b in bs) else (bs[0].get("action") or "")[:110]
-        return f"#{i} {shots[i]['end'] - shots[i]['start']:.0f}s{marks} | {loc or '?'} | {tod or '?'} | {','.join(who) or '-'} | {act}"
-    schema = lambda k: obj(shots={**arr(obj(shot={"type": "integer"}, place=STR, new_scene={"type": "boolean"}), k), "minItems": k})
-    picks, places, a, n, step = {}, [], 0, len(shots), 40
-    while a < n:
-        b = min(n, a + step)
-        ctxt = "Places seen so far: " + "; ".join(dict.fromkeys(places[-25:])) if places else "This is the start of the film."
-        r = llm.ask(SCENE_PROMPT.format(a=a, b=b - 1, context=ctxt, lines="\n".join(line(i) for i in range(a, b))), schema(b - a), max_tokens=3000) or {"shots": []}
-        got, before = {}, None
-        for s in r["shots"]:
-            if a <= s["shot"] < b and (s["shot"] == a or s["new_scene"] or s["place"].upper() != before):
-                got[s["shot"]] = {"location": s["place"]}
-            before = s["place"].upper()
-        got.setdefault(a, {"location": ""})
-        for i, s in got.items():
-            picks[i] = s
-            if s["location"]:
-                places.append(s["location"].upper())
-        last = max(got)
-        a = b if b == n or last == a else last  # re-read the unfinished last scene together with what follows
-        progress(a / n)
-    return picks
+def element_of(lines, group, span, vis, people, introduced=None):
+    """Lines of one passage -> action elements. Lines that start in the same beat share a paragraph; each lasts until the next one starts."""
+    sex, by = {c: p.get("sex") for c, p in people.items()}, {}
+    for l in lines:
+        by.setdefault(l["beat"], []).append(l)
+    out = []
+    for n, (i, ls) in enumerate(sorted(by.items())):
+        text = pronouns(" ".join(tokens(l["text"], [], {}) for l in ls), sex)
+        new = []
+        if introduced is not None:
+            new = [c for c in dict.fromkeys(int(c) for c in re.findall(r"\{c(\d+)\}", text)) if c not in introduced]
+            introduced.update(new)
+            for c in new:  # described once, on first appearance
+                if people.get(c, {}).get("look"):
+                    text = text.replace("{c%d}" % c, "{c%d} (%s)" % (c, people[c]["look"]), 1)
+        after = [j for j in by if j > i]
+        end = vis[min(after)]["start"] if after else vis[span[-1]]["end"]
+        out.append({"type": "action", "start": vis[i]["start"], "end": end, "text": text, "conf": .6,
+                    "data": {"beat": i, "group": group, "intro": new, "talking": False, "seen": all(l["verdict"] == "yes" for l in ls),
+                             "note": "; ".join(l["note"] for l in ls if l["note"])}})
+    return out
 
 
-def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, people={}):
-    """Pure assembly: returns [(scene, [elements])]. people: {character: {"sex", "look"}}"""
-    sex = {c: p.get("sex") for c, p in people.items()}
+def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, story, people={}):
+    """Pure assembly: returns [(scene, [elements])]. story: what story.py wrote. people: {character: {"sex", "look"}}"""
     by_shot = defaultdict(list)
     for b in vis:
         by_shot[b["shot"]].append(b)
@@ -226,6 +159,11 @@ def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, people={}):
     for b in vis:
         caught[" ".join(sorted(words(b.get("on_screen_text") or "")))].append(b["start"])
     logo = {k for k, t in caught.items() if len(t) > 1 and t[-1] - t[0] > 30}  # the same text minutes apart is a channel's watermark
+    told = defaultdict(list)
+    for g, (written, span) in enumerate(zip(story["written"], story["groups"])):
+        for e in element_of(written, g, span, vis, people, introduced):
+            told[e["data"]["beat"]].append(e)
+    kind = {vis[p["first"]]["shot"]: p["kind"] for p in story["parts"]}
     for n, (a, b) in enumerate(spans, 1):
         t0, t1 = shots[a]["start"], shots[b - 1]["end"]
         bs = [x for i in range(a, b) for x in by_shot[i]]
@@ -238,13 +176,11 @@ def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, people={}):
         if prev and not tod and prev["location"] == loc:
             tod, todc = prev["tod"], .4
         us = [u for u in lines if t0 <= u["start"] < t1 or (n == 1 and u["start"] < t0) or (n == len(spans) and u["start"] >= t1)]
-        lens = [shots[i]["end"] - shots[i]["start"] for i in range(a, b)]
-        montage = len(lens) >= 6 and np.mean(lens) < 3.5 and sum(u["end"] - u["start"] for u in us) < .15 * (t1 - t0) \
-            and len({x.get("location", "").upper() for x in bs}) >= 4
-        chars_in = sorted({face_char[f] for x in bs for f in x.get("ids", []) if f in face_char})
+        note = {"imagined": " (IMAGINED)", "flashback": " (FLASHBACK)"}.get(kind.get(a), "")
+        chars_in = sorted({face_char[f] for x in bs for f in x.get("ids", []) if f in face_char} | {c for x in bs for c in story["there"].get(str(x["i"]), [])})
         sc = {"n": n, "start": t0, "end": t1, "int_ext": ie, "location": loc, "tod": tod, "shots": [a, b], "chars": chars_in,
-              "montage": bool(montage), "conf": round(float(.4 * iec + .3 * todc + .3 * bool(loc)), 3), "unknown": [k for k, v in (("INT/EXT", ie), ("location", loc), ("time of day", tod)) if not v]}
-        els = [{"type": "heading", "start": t0, "end": shots[a]["end"], "text": heading(sc) + (" (MONTAGE)" if montage else ""), "conf": sc["conf"], "data": {"unknown": sc["unknown"]}}]
+              "conf": round(float(.4 * iec + .3 * todc + .3 * bool(loc)), 3), "unknown": [k for k, v in (("INT/EXT", ie), ("location", loc), ("time of day", tod)) if not v]}
+        els = [{"type": "heading", "start": t0, "end": shots[a]["end"], "text": heading(sc) + note, "conf": sc["conf"], "data": {"unknown": sc["unknown"]}}]
         if n == 1 and shots[a]["luma"] < 12:
             els.insert(0, {"type": "transition", "start": t0, "end": t0 + .5, "text": "FADE IN:", "conf": .8, "data": {}})
         elif n > 1 and shots[a]["in"] in ("dissolve", "fade"):
@@ -253,33 +189,21 @@ def compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, people={}):
 
         recent, first = [], True
         for x in bs:
-            act = (x.get("action") or "").strip()
-            ids = [i for i in x.get("ids", [])]
-            fresh = {i for i in ids if i in face_char and face_char[i] not in introduced}
-            bridged = any(u["start"] < x["start"] + .2 and u["end"] > x["end"] - .2 for u in us)
-            if first and not act and x.get("environment"):  # an empty room still opens a scene
+            if told[x["i"]]:
+                here = [{**e, "end": min(e["end"], t1)} for e in told[x["i"]]]
+                if first:
+                    env = next((y["environment"].strip().rstrip(".") for y in bs if y.get("environment")), "")
+                    if env:
+                        env = env[:1].upper() + env[1:] + ". "
+                        here[0] = {**here[0], "text": env + here[0]["text"], "data": {**here[0]["data"], "env": env}}
+                    first = False
+                els += here
+            elif first and x.get("environment") and not any(told[y["i"]] for y in bs):  # an empty room still opens a scene
                 els.append({"type": "action", "start": x["start"], "end": x["end"], "text": x["environment"].strip().rstrip(".").capitalize() + ".", "conf": .6,
                             "data": {"beat": x["i"], "intro": [], "talking": False}})
                 first = False
-            elif act and (first or montage or fresh or not (x.get("talking_only") or bridged)) and (first or not repeats(act, recent[-8:])):
-                text = tokens(act, ids, face_char)
-                if not text:
-                    continue
-                if first and x.get("environment"):
-                    env = x["environment"].strip().rstrip(".")
-                    text = tokens(env[:1].upper() + env[1:], ids, face_char) + " " + text
-                new = [c for c in dict.fromkeys(int(c) for c in re.findall(r"\{c(\d+)\}", text)) if c not in introduced]
-                introduced.update(new)
-                text = pronouns(text, sex)
-                for c in new:  # described once, on first appearance
-                    if people.get(c, {}).get("look"):
-                        text = text.replace("{c%d}" % c, "{c%d} (%s)" % (c, people[c]["look"]), 1)
-                els.append({"type": "action", "start": x["start"], "end": x["end"], "text": text, "conf": .6,
-                            "data": {"beat": x["i"], "intro": new, "talking": bool(x.get("talking_only"))}})
-                first = False
-                recent.append(words(act))
             txt = re.sub(r"\bP\d+\b[, ]*", "", x.get("on_screen_text") or "").strip()
-            if len(txt) > 2 and x.get("text_kind") in ("title", "sign") and " ".join(sorted(words(txt))) not in logo and not repeats(txt, recent[-6:]):
+            if len(txt) > 2 and (x.get("text_kind") == "title" or x.get("text_kind") == "sign" and len(txt.split()) > 1) and " ".join(sorted(words(txt))) not in logo and not repeats(txt, recent[-6:]):
                 els.append({"type": "super", "start": x["start"], "end": x["end"], "text": ("TITLE: " if x["text_kind"] == "title" else "ON SCREEN: ") + f'"{txt}"',
                             "conf": .55, "data": {"beat": x["i"]}})
                 recent.append(words(txt))
@@ -329,13 +253,16 @@ def stage(ctx):
     ids = ctx.load("char_ids")
     face_char = {int(k[1:]): v for k, v in ids.items() if k[0] == "f"}
     facts = boundary_facts(shots, lines, appearance(ctx, vis))
+    story = ctx.load("story")
+    picks = {vis[p["first"]]["shot"]: {"location": p["place"]} for p in story["parts"]} or {0: {"location": ""}}
+    for p, q in zip(story["parts"], story["parts"][1:]):
+        if p["kind"] != q["kind"]:  # into or out of something imagined or past: always a new scene
+            facts[vis[q["first"]]["shot"]].update(over=False, same=False)
     with LLM(ctx) as llm:
-        picks = scene_picks(llm, shots, vis, facts, lambda f: ctx.progress(.6 * f, "Grouping shots into scenes"))
-        look_across(ctx, llm, shots, vis, facts, picks, lambda f: ctx.progress(.6 + .2 * f, "Checking scene breaks against the picture"))
-        spans = split_scenes(shots, facts, picks)
-        new = edit(llm, vis, spans, lambda f: ctx.progress(.8 + .18 * f, "Removing repeated description"))
+        look_across(ctx, llm, shots, vis, facts, picks, lambda f: ctx.progress(.95 * f, "Checking scene breaks against the picture"))
+    spans = split_scenes(shots, facts, picks)
     people = {r["id"]: json.loads(r["data"]) for r in ctx.db.execute("SELECT id,data FROM characters WHERE movie_id=?", (ctx.id,))}
-    result = compose(ctx, shots, [{**b, "action": new.get(b["i"], b.get("action"))} for b in vis], lines, sounds, spans, picks, face_char, people)
+    result = compose(ctx, shots, vis, lines, sounds, spans, picks, face_char, story, people)
     c = ctx.db
     c.execute("BEGIN")
     c.execute("DELETE FROM elements WHERE movie_id=?", (ctx.id,))

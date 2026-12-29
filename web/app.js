@@ -101,6 +101,9 @@ function render() {
     || `<p class="empty">The screenplay appears here when reconstruction finishes. The button at the top shows each step.</p>`;
   const weak = D.elements.filter(e => e.status == "needs_review").length;
   $("#review").textContent = weak ? `Review ${weak}` : "Nothing to review"; $("#review").disabled = !weak;
+  const q = D.questions.length; $("#ask").hidden = !q;
+  $("#ask").innerHTML = q ? `<span><b>${q} quick question${q == 1 ? "" : "s"}</b> about what I was least sure of. Your answers correct the script.</span><button class="main" id="b-ask">Answer</button>` : "";
+  if (q) $("#b-ask").onclick = () => quiz();
   live = new Set(); filter(); search(false); sync(true);
 }
 const node = id => page.querySelector(`[data-id="${id}"]`);
@@ -346,6 +349,40 @@ $("#b-export").onclick = () => {
   showSide();
   $("#dlg-in").querySelectorAll("[data-f]").forEach(b => b.onclick = () => location.href = `/api/movies/${mid}/export/${b.dataset.f}?stamps=${$("#x-s").checked}&annotations=${$("#x-a").checked}&native=${$("#x-n").checked}`);
 };
+
+// ---------- a few questions about what the app is least sure of ----------
+function quiz() {
+  const list = D.questions, done = []; let n = 0, step = 0;
+  v.pause();
+  dlg.addEventListener("close", attempt(async () => {  // closing early still sends what was answered
+    if (!done.length) return;
+    const r = await api(`movies/${mid}/answers`, "POST", done);
+    await reload(); await tick();
+    if (r.rewriting) showJobs();
+  }), { once: true });
+  const next = a => { done.push({ i: list[n].i, ...a }); n++; step = 0; n < list.length ? show() : dlg.close(); };
+  const show = () => {
+    const q = list[n], says = [fill(q.say), fill(q.other)];
+    modal("quiz", `Question ${n + 1} of ${list.length}`, `<video id="q-v" src="/api/movies/${mid}/video#t=${q.start}" controls muted playsinline></video>`
+      + (step < 2 ? `<p class="lead">${step ? "Then is it this?" : "Is this right?"}</p><p class="say">${esc(says[step])}</p>
+        <div class="rowx"><button class="yes" id="q-y">✓ Correct</button><button class="no" id="q-n">✗ Wrong</button><span class="gap"></span><button class="link" id="q-s">Not sure, skip</button></div>`
+      : `<form id="q-f"><label class="lead" for="q-t">Then what is really happening?</label><input id="q-t" maxlength="300" autocomplete="off" placeholder="e.g. He is drumming on the table with chopsticks">
+        <div class="rowx"><button class="main">Save</button><span class="gap"></span><button type="button" class="link" id="q-s">Not sure, skip</button></div></form>`));
+    const c = $("#q-v");
+    c.onloadedmetadata = () => { c.currentTime = q.start; c.play().catch(() => {}); };
+    c.ontimeupdate = () => { if (c.currentTime >= q.end || c.currentTime < q.start - .5) c.currentTime = q.start; };
+    $("#q-s").onclick = () => next({ skip: true });
+    if (step < 2) {
+      $("#q-y").onclick = () => next(step ? { fact: says[1] } : { right: true });
+      $("#q-n").onclick = () => { step++; show(); };
+      $("#q-y").focus();
+    } else {
+      $("#q-t").focus();
+      $("#q-f").onsubmit = e => { e.preventDefault(); const t = $("#q-t").value.trim(); if (t) next({ fact: t }); };
+    }
+  };
+  show();
+}
 
 let sideTimer = 0;
 const showSide = attempt(async () => {

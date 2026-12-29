@@ -72,13 +72,16 @@ class LLM:
             time.sleep(.5)
 
     def ask(self, prompt, schema, images=(), max_tokens=700, temperature=0.0):
-        """JSON answer constrained to `schema`. images: BGR arrays."""
+        """JSON answer constrained to `schema`. images: BGR arrays, shown before the prompt.
+        A list as prompt mixes texts and pictures in the order given."""
         import cv2
         content = []
-        for im in images:
+        for im in prompt if isinstance(prompt, list) else [*images, prompt]:
+            if isinstance(im, str):
+                content.append({"type": "text", "text": im})
+                continue
             b = base64.b64encode(cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 88])[1]).decode()
             content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}})
-        content.append({"type": "text", "text": prompt})
         body = {"messages": [{"role": "user", "content": content}], "temperature": temperature, "max_tokens": max_tokens,
                 "chat_template_kwargs": {"enable_thinking": False},
                 "response_format": {"type": "json_schema", "json_schema": {"name": "out", "strict": True, "schema": schema}}}

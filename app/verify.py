@@ -103,6 +103,9 @@ def stage(ctx):
 
     # 4. Picture, asked as a yes/no question separate from the pass that wrote the description
     ck2 = ctx.checkpoint("verify_vision")
+    for e in seen:  # the action was checked claim by claim while it was written
+        if "seen" in e["data"] and e["id"] not in ck2:
+            ck2.put(e["id"], {"verdict": "supported" if e["data"]["seen"] else "partly", "problem": e["data"]["note"]})
     todo = [e for e in seen if e["id"] not in ck2]
     if todo:
         vis, by_shot = {b["i"]: b for b in ctx.load("vision")}, defaultdict(list)

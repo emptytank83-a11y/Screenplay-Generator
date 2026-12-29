@@ -25,12 +25,14 @@ STAGES = [
     ("faces", "Tracking faces and lips", "faces:stage"),
     ("vision", "Describing what is on screen", "vision:stage"),
     ("characters", "Identifying characters", "characters:stage"),
+    ("story", "Following the story and writing the action", "story:stage"),
     ("screenplay", "Reconstructing the screenplay", "screenplay:stage"),
     ("verify", "Verifying every element", "verify:stage"),
     ("analysis", "Analysing structure", "analysis:stage"),
 ]
+EXTRA = [("corrections", "Rewriting with your answers", "story:corrections")]  # only queued on request, see correct()
 NAMES = [s[0] for s in STAGES]
-LABELS = {s[0]: s[1] for s in STAGES}
+LABELS = {s[0]: s[1] for s in STAGES + EXTRA}
 
 _proc, _current, _lock = None, None, threading.Lock()
 
@@ -49,6 +51,18 @@ def enqueue(movie_id, from_stage=None):
                     p.unlink()
             c.execute("INSERT INTO jobs(movie_id,stage,seq) VALUES(?,?,?) ON CONFLICT(movie_id,stage) DO UPDATE SET "
                       "status='queued', progress=0, message='', started=NULL, finished=NULL", (movie_id, s, i))
+        if from_stage:
+            c.execute("DELETE FROM jobs WHERE movie_id=? AND stage='corrections'", (movie_id,))
+            if start <= NAMES.index("characters"):  # answers name people by number, and the numbers are about to change
+                (movie_dir(movie_id) / "answers.json").unlink(missing_ok=True)
+        else:
+            c.execute("UPDATE jobs SET status='queued' WHERE movie_id=? AND stage='corrections' AND status!='done'", (movie_id,))
+
+
+def correct(movie_id):
+    with db() as c:
+        c.execute("INSERT INTO jobs(movie_id,stage,seq) VALUES(?,'corrections',?) ON CONFLICT(movie_id,stage) DO UPDATE SET "
+                  "status='queued', progress=0, message='', started=NULL, finished=NULL", (movie_id, len(NAMES)))
 
 
 def stop(movie_id):
@@ -104,7 +118,7 @@ def worker():
 
 def run_stage(movie_id, stage):
     ctx = Ctx(movie_id, stage)
-    mod, fn = dict((s[0], s[2]) for s in STAGES)[stage].split(":")
+    mod, fn = dict((s[0], s[2]) for s in STAGES + EXTRA)[stage].split(":")
     t = time.time()
     try:
         getattr(importlib.import_module("app." + mod), fn)(ctx)

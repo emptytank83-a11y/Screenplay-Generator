@@ -260,7 +260,7 @@ def export(c, movie, fmt, native=False, stamps=False, annotations=False, analysi
                  "text": fill(e["text"], names) if e["text"] else None, "parenthetical": e["paren"], "extension": e["ext"], "confidence": e["confidence"],
                  "status": e["status"], "checks": e["data"].get("checks"), "notes": e["data"].get("notes"), "words": e["data"].get("words")} for e in els]
         d = {"title": movie["title"], "duration": movie["meta"].get("duration"), "characters": chars,
-             "scenes": [{"n": s["n"], "start": s["start"], "end": s["end"], **{k: s["data"].get(k) for k in ("int_ext", "location", "tod", "montage")}} for s in scenes], "elements": rows}
+             "scenes": [{"n": s["n"], "start": s["start"], "end": s["end"], **{k: s["data"].get(k) for k in ("int_ext", "location", "tod")}} for s in scenes], "elements": rows}
         if annotations:
             d["analysis"] = analysis
         return json.dumps(d, ensure_ascii=False, indent=1).encode("utf-8")

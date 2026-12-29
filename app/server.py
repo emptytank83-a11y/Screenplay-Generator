@@ -174,9 +174,47 @@ def doc(mid: int):
     info = art(mid)("shots_info")
     shots = [{"start": s["start"], "end": s["end"], "in": s["in"], **(info[i] if i < len(info) else {})} for i, s in enumerate(art(mid)("shots"))]
     known = {c["id"] for c in chars}
+    story = art(mid)("story") or {}
+    asks = [{"i": i, **{k: d[k] for k in ("say", "other", "start", "end")}} for i, d in enumerate(story.get("doubts", [])) if d["state"] == "open"] if els else []
     return {"movie": {"id": mid, "title": m["title"], "duration": m["meta"].get("duration", 0), "fps": m["meta"].get("fps", 24), "ready": bool(m["meta"].get("play")),
                       "subs": [{"i": i, "lang": s.get("lang"), "title": s.get("title")} for i, s in enumerate(art(mid)("subs"))]},
-            "characters": chars, "scenes": scenes, "elements": els, "bookmarks": marks, "shots": shots, "appearances": [a for a in seen if a["char"] in known]}
+            "characters": chars, "scenes": scenes, "elements": els, "bookmarks": marks, "questions": asks, "shots": shots, "appearances": [a for a in seen if a["char"] in known]}
+
+
+@app.post("/api/movies/{mid}/answers")
+def answer(mid: int, body: list = Body(...)):
+    """[{i, right, fact}]: right confirms the script; otherwise fact is what the person says instead, and only those passages are written again."""
+    with db() as c:
+        movie(c, mid)
+        if c.execute("SELECT 1 FROM jobs WHERE movie_id=? AND status IN ('running','queued')", (mid,)).fetchone():
+            raise HTTPException(409, "Wait until processing has finished")
+        names = [(r["id"], r["name"]) for r in c.execute("SELECT id,name FROM characters WHERE movie_id=?", (mid,))]
+    p, q = movie_dir(mid) / "story.json", movie_dir(mid) / "answers.json"
+    if not p.exists():
+        raise HTTPException(404, "There are no questions for this movie")
+    st, known = json.loads(p.read_text("utf-8")), json.loads(q.read_text("utf-8")) if q.exists() else []
+    vis = art(mid)("vision")
+    for a in body:
+        i = a.get("i")
+        if not isinstance(i, int) or not 0 <= i < len(st["doubts"]) or st["doubts"][i]["state"] != "open":
+            raise HTTPException(400, "Unknown question")
+        d, fact = st["doubts"][i], re.sub(r"[{}\s]+", " ", str(a.get("fact") or "")).strip()[:300]
+        if a.get("skip"):
+            d["state"] = "skipped"
+            continue
+        if not a.get("right") and not fact:
+            raise HTTPException(400, "Say what is really happening")
+        for cid, n in sorted(names, key=lambda x: -len(x[1])):
+            fact = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", "{c%d}" % cid, fact, flags=re.I)
+        d["fact"], d["state"] = fact, "right" if a.get("right") else "wrong"
+        spans = [st["groups"][g] for g in d["groups"]]
+        known.append({"fact": d["say"] if a.get("right") else f"{fact} It is wrong that: {d['say']}", "times": [[vis[x[1]]["start"], vis[x[2]]["end"]] for x in spans]})
+    q.write_text(json.dumps(known, ensure_ascii=False), "utf-8")
+    p.write_text(json.dumps(st, ensure_ascii=False), "utf-8")
+    redo = any(d["state"] == "wrong" and not d.get("applied") for d in st["doubts"])
+    if redo:
+        pipeline.correct(mid)
+    return {"rewriting": redo}
 
 
 @app.patch("/api/elements/{eid}")

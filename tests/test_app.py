@@ -2,6 +2,7 @@
 Run: python -m tests.test_app"""
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,7 +13,7 @@ os.environ["WORKSTATION_DATA"] = TMP.name
 
 from fastapi.testclient import TestClient
 
-from app import characters as C, export as X, screenplay as S, server, sidebyside as B, verify as V
+from app import characters as C, export as X, screenplay as S, server, sidebyside as B, story as T, verify as V
 from app.analysis import load_all
 from app.core import db, init_db
 from app.media import probe
@@ -83,15 +84,84 @@ def test_filler_removed():
     assert S.tokens("P1 waves", [1], {1: 5}) == "{c5} waves."
 
 
-def test_repeated_description_is_cut():
-    old = "A man in a dark suit enters carrying a blue bag. A woman in a hat stands facing him."
-    assert S.faithful("P2 enters, carrying a blue bag.", old) and S.faithful("", old)
-    assert not S.faithful("P2 enters angrily, carrying a blue bag.", old), "invented words are refused"
-    vis = [beat(0, 0, 5, "P1 stands at a desk.", "x", [1]), beat(1, 5, 9, "P1 stands at a desk.", "x", [1]), beat(2, 9, 12, "P1 lifts a bag.", "x", [1])]
+class FakeFilm:
+    there, looks = {i: {7} for i in range(9)}, {7: {"sex": "man", "look": "40s"}}
+    vis = [beat(i, i * 2, i * 2 + 2, "P1 eats.", "x", [1]) for i in range(9)]
+    who = lambda self, a, b: ""
+
+
+def test_story_lines():
+    assert T.clean("He taps the table. The camera moves in. She nods, emphasizing her anger.") == "He taps the table. She nods."
+    assert T.clean("P3 asks P2 what she will do. P2 looks at the letter and speaks to P1. The old man slowly talks to her.") == "P2 looks at the letter."
+    assert T.clean("P1 opens the bag while talking to P2. He tells her about it.") == "P1 opens the bag." and T.silent(['SHOT 3 (1.0 s) Heard: "a wallet"', 5]) == ["SHOT 3", 5]
+    assert T.windows([3, 3, 3], 6) == [(0, 1), (2, 2)] and T.windows([9], 6) == [(0, 0)] and T.windows([], 6) == []
+    p = lambda f, place, kind="present": {"first": f, "place": place, "kind": kind, "happens": "."}
+    got = T.tidy_parts([p(2, "Kitchen"), p(4, "kitchen"), p(5, "Studio", "imagined"), p(3, "x"), p(99, "y")][:3], 0, 8)
+    assert [(x["first"], x["last"], x["kind"]) for x in got] == [(0, 4, "present"), (5, 8, "imagined")], "no gaps, same place joined"
+    line = lambda t: {"beat": 0, "text": t, "verdict": "yes", "note": "", "removed": ""}
+    assert T.fresh([line("P7 is moving chopsticks."), line("P7 stands up.")], ["{c7} moves chopsticks."]) == [line("P7 stands up.")]
+
+
+def test_wrong_claim_is_looked_at_again():
+    said = iter([{"lines": [{"shot": 1, "text": "P7 eats with chopsticks."}]},
+                 {"lines": [{"line": 0, "claims": [{"claim": "eats", "seen": "he taps the table", "verdict": "no"}], "fixed": ""}]},
+                 {"lines": [{"shot": 1, "text": "P7 taps the table with P3."}]},
+                 {"lines": [{"line": 0, "claims": [{"claim": "taps", "seen": "yes", "verdict": "yes"}], "fixed": ""}]}])
+    asked = []
     class Fake:
-        def ask(self, *a, **k):
-            return {"lines": [{"line": 0, "text": ""}, {"line": 1, "text": ""}, {"line": 2, "text": "P1 steals a bag."}]}
-    assert S.edit(Fake(), vis, [(0, 3)]) == {0: "P1 stands at a desk.", 1: "", 2: "P1 lifts a bag."}
+        def ask(self, prompt, *a, **k):
+            asked.append(prompt[-1])
+            return next(said)
+    got = T.compile_group(FakeFilm(), Fake(), {"first": 0, "place": "Kitchen", "around": "", "props": []}, 0, 2, [], [])
+    assert [l["text"] for l in got] == ["{c7} taps the table with someone."] and "he taps the table" in asked[2]
+
+
+def test_questions():
+    """At most four, only where the picture does not back the script, one per subject."""
+    n = 9
+    film, groups = FakeFilm(), [(0, i, i) for i in range(n)]
+    film.char = {1: 7}
+    written = [[{"beat": i, "text": "{c7} taps a stick%d." % i, "verdict": "yes", "note": "", "removed": ""}] for i in range(n)]
+    class Fake:
+        def ask(self, prompt, schema, **k):
+            if "points" in schema["properties"]:
+                some = [int(x) for x in re.findall(r"PASSAGE (\d+)", prompt)]
+                return {"points": [{"passage": i, "kind": "doing", "say": "P7 taps.", "other": "P7 eats.", "word": f"stick{i}"} for i in some][:3]}
+            return {"answer": "B" if "SURE" in prompt[0] else "A"}
+    pics = lambda spans: ([f"{a}"] for a, b in spans)
+    got = T.doubts(film, Fake(), [{"kind": "present", "happens": ""}], groups, written, pics, lambda f: None)
+    assert 0 < len(got) <= T.QUESTIONS and all(d["say"] == "{c7} taps." for d in got)
+    class Sure(Fake):
+        def ask(self, prompt, schema, **k):
+            return super().ask(prompt, schema) if "points" in schema["properties"] else {"answer": "A" if "A: P7 taps." in prompt[-1] else "B"}
+    assert T.doubts(film, Sure(), [{"kind": "present", "happens": ""}], groups, written, pics, lambda f: None) == [], "no question when the picture settles it"
+    class Object(Sure):
+        def ask(self, prompt, schema, **k):
+            r = super().ask(prompt, schema)
+            return {"points": [{**p, "word": "cigarette", "say": "P7 sits at the table and holds a cigarette.", "other": "P7 sits at the table and holds chopsticks."} for p in r["points"]]} if "points" in r else {"answer": "A" if "A: P7 sits at the table and holds a cig" in prompt[-1] else "B"}
+    part = {"kind": "present", "happens": "", "props": ["chopsticks", "table"]}
+    assert T.doubts(film, Object(), [part], groups, written, pics, lambda f: None), "an object the whole viewing never saw is always asked about"
+
+
+def test_answers():
+    m = seed()
+    api = TestClient(server.app, base_url="http://127.0.0.1")
+    d = Path(os.environ["WORKSTATION_DATA"]) / str(m)
+    d.mkdir(exist_ok=True)
+    (d / "vision.json").write_text(json.dumps([beat(0, 0, 10, "", "x")]))
+    q = {"kind": "doing", "group": 0, "groups": [0], "word": "door", "say": "{c7} opens the door.", "other": "{c7} shuts the door.", "start": 0, "end": 8, "state": "open"}
+    (d / "story.json").write_text(json.dumps({"parts": [], "groups": [[0, 0, 0]], "written": [[]], "there": {}, "doubts": [q, q]}))
+    assert [x["i"] for x in api.get(f"/api/movies/{m}/doc").json()["questions"]] == [0, 1]
+    post = lambda b: api.post(f"/api/movies/{m}/answers", json=b)
+    assert post([{"i": 0}]).status_code == 400 and post([{"i": 5, "right": True}]).status_code == 400
+    assert post([{"i": 0, "right": True}]).json() == {"rewriting": False}
+    assert post([{"i": 1, "fact": "Meera paints the door"}]).json() == {"rewriting": True}
+    said = json.loads((d / "answers.json").read_text("utf-8"))
+    assert said[1]["fact"].startswith("{c7} paints the door") and said[1]["times"] == [[0, 10]] and api.get(f"/api/movies/{m}/doc").json()["questions"] == []
+    assert [j["stage"] for j in api.get(f"/api/movies/{m}/jobs").json()] == ["corrections"]
+
+
+def test_pronouns():
     assert S.pronouns("{c1} lifts a bag. {c1} smiles.", {1: "man"}) == "{c1} lifts a bag. He smiles."
     assert S.pronouns("Desk, chairs. {c1} stands. {c1} waves.", {1: "man"}) == "Desk, chairs. {c1} stands. He waves."
     assert S.pronouns("{c1} waves. {c2} waves.", {1: "man", 2: "man"}) == "{c1} waves. {c2} waves."
@@ -105,12 +175,14 @@ def test_one_cue_while_somebody_keeps_talking():
 
 def film():
     shots = [shot(0, 0, 10), shot(1, 10, 20, "dissolve"), shot(2, 20, 30)]
-    vis = [beat(0, 0, 10, "P1 opens the door. P9 waits.", "kitchen", [1]), beat(1, 10, 20, "Rain falls on an empty street.", "street", setting="EXT"),
+    vis = [beat(0, 0, 10, "P1 opens the door. P9 waits.", "kitchen", [1]), beat(1, 10, 20, "Rain falls on an empty street.", "street", setting="EXT", on_screen_text="GRAND HOTEL", text_kind="sign"),
            beat(2, 20, 30, "", "street", [1], setting="EXT")]
     lines = [utt(1, 2, 0, char=7, seen=True, who_conf=.9), utt(2.5, 3, 0, char=7, seen=True, who_conf=.9),
              utt(12, 13, 0, char=7, seen=False, who_conf=.6), utt(14, 15, 1, char=8, seen=False, who_conf=.5, lang="en", native="Stop!", roman="Stop!", lang_p=.9)]
     snd = [{"start": 16, "end": 18, "fx": {"THUNDER": .8}, "singing": 0, "voice": None, "silent": False, "music": 0}]
-    return S.compose(None, shots, vis, lines, snd, [(0, 1), (1, 3)], {0: {"location": "Kitchen"}, 1: {"location": "Street"}}, {1: 7})
+    story = {"parts": [{"first": 0, "kind": "present"}, {"first": 1, "kind": "imagined"}], "groups": [[0, 0, 0], [1, 1, 2]], "there": {"0": [7]},
+             "written": [[{"beat": 0, "text": "{c7} opens the door. Someone waits.", "verdict": "yes", "note": ""}], [{"beat": 1, "text": "Rain falls on an empty street.", "verdict": "unsure", "note": "dark"}]]}
+    return S.compose(None, shots, vis, lines, snd, [(0, 1), (1, 3)], {0: {"location": "Kitchen"}, 1: {"location": "Street"}}, {1: 7}, story)
 
 
 def test_compose():
@@ -118,12 +190,13 @@ def test_compose():
     assert [e["type"] for e in e1] == ["heading", "action", "dialogue", "dialogue", "transition"]
     assert e1[0]["text"] == "INT. KITCHEN - NIGHT" and e1[-1]["text"] == "DISSOLVE TO:"
     assert e1[1]["text"] == "{c7} opens the door. Someone waits." and e1[1]["data"]["intro"] == [7]
+    assert e2[0]["text"] == "EXT. STREET - NIGHT (IMAGINED)" and (e2[1]["end"], e2[1]["data"]["seen"]) == (30, False)
     d = [e for e in e2 if e["type"] == "dialogue"]
     assert d[1]["paren"] == "in English" and d[1]["ext"] is None
     assert d[0]["ext"] == "O.S.", d[0]["ext"]
     back = [beat(0, 0, 9, "", "x", [], people=[{"label": "", "look": "man from behind"}])]
     assert S.on_camera(utt(1, 2, 0, char=7), back, {1: 7}) and not S.on_camera(utt(1, 2, 0, char=7), [beat(0, 0, 9, "", "x")], {1: 7})
-    assert any(e.get("text") == "SOUND: THUNDER." for e in e2)
+    assert any(e.get("text") == "SOUND: THUNDER." for e in e2) and any(e.get("text") == 'ON SCREEN: "GRAND HOTEL"' for e in e2)
 
 
 def test_romanization_check():
