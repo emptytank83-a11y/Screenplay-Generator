@@ -3,6 +3,14 @@
 Turns a movie file into a screenplay that plays in step with the picture. Everything runs on this computer; after the
 one-time model download nothing is sent anywhere and no paid service is used.
 
+![The movie on the left, its screenplay on the right with the current line highlighted, and a timeline below](docs/workspace.png)
+
+| Characters | Analysis |
+|---|---|
+| ![List of characters with faces, editable names and line counts](docs/characters.png) | ![Dialogue share by character, scene lengths, shots and camera moves](docs/analysis.png) |
+
+Screenshots: automatic output, before any corrections, for a five-minute clip of *Charade* (1963).
+
 ## Install
 
 Needs Python 3.12, [uv](https://docs.astral.sh/uv/), FFmpeg on the path, a `llama-server` from
