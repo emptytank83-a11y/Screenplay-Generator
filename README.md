@@ -1,6 +1,8 @@
 # Screenplay Generator
 
-Turns a movie file into a screenplay that plays in step with the picture. Everything runs on this computer; after the
+An open-source application that converts any movie into a professionally formatted screenplay, capturing dialogue, character actions, expressions, scene descriptions and locations. Watch the movie alongside its screenplay, with each line highlighted as the corresponding scene plays. The application preserves dialogue in its original spoken language using English letters, without translating it. Designed for filmmakers, screenwriters and anyone interested in studying the art of cinema.
+
+Everything runs on this computer; after the
 one-time model download nothing is sent anywhere and no paid service is used.
 
 ![The movie on the left, its screenplay on the right with the current line highlighted, and a timeline below](docs/workspace.png)
