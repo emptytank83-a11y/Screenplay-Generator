@@ -173,7 +173,10 @@ def whisper_words(model, x, lang):
                                condition_on_previous_text=False, without_timestamps=False)
     out = []
     for s in segs:
-        for w in s.words or []:
+        for i, w in enumerate(s.words or []):
+            if i and lang not in UNSPACED and not w.word.startswith(" "):  # the rest of a word: "1" ",250", "P" ".S."
+                out[-1].update(n=out[-1]["n"] + w.word.strip(), e=w.end, p=min(out[-1]["p"], round(w.probability, 3)))
+                continue
             out.append({"n": w.word.strip() if lang not in UNSPACED else w.word, "s": w.start, "e": w.end, "p": round(w.probability, 3)})
     return out
 

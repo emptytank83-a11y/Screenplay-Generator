@@ -2,6 +2,7 @@
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -92,6 +93,16 @@ def test_songs_are_not_lost():
     sung = [x for x in s if x.get("sung")]
     assert sung and all(1.5 < x["end"] - x["start"] <= 14 for x in sung)
     assert all(x["end"] <= 20 or x["start"] >= 25 for x in sung), "never over speech that was already found"
+
+
+def test_split_words_are_joined():
+    seg = lambda *ws: SimpleNamespace(words=[SimpleNamespace(word=w, start=i, end=i + 1, probability=.9 - i / 10) for i, w in enumerate(ws)])
+    said = lambda lang, *segs: speech.whisper_words(SimpleNamespace(transcribe=lambda *a, **k: (segs, None)), None, lang)
+    w = said("en", seg(" paid", " 1", ",250", ",000", " francs."), seg("P", ".S."))
+    assert [x["n"] for x in w] == ["paid", "1,250,000", "francs.", "P.S."]
+    assert (w[1]["s"], w[1]["e"], w[1]["p"]) == (1, 4, .6), "covers all its parts and is as sure as the weakest"
+    assert [x["n"] for x in said("fr", seg(" l", "'envers", " !"))] == ["l'envers", "!"]
+    assert [x["n"] for x in said("ja", seg("東京", "に"))] == ["東京", "に"], "no spaces to go by"
 
 
 if __name__ == "__main__":

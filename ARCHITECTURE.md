@@ -79,7 +79,7 @@ Also used: fpdf2 (LGPL), FastAPI, cutlet, pypinyin, CATT. Check each licence bef
 
 | Checked | Result |
 |---|---|
-| 5 min each of Charade (1963), a 1937 Ozu film (MOV) and Mother India (MKV); 2 min of Mayabazar in AVI | every stage ran except speech and Romanization |
+| 5 min each of Charade (1963), a 1937 Ozu film (MOV) and Mother India (MKV); 2 min of Mayabazar in AVI | every stage ran except speech and Romanization; Charade later ran in full |
 | Mayabazar, 3 h 04 min, 1080p | audio, 1,079 shots, sounds and speech segments for the whole film; face tracking stopped at about 15 minutes |
 | Linking 9,000 synthetic face tracks | 11 s, no mix-ups |
 | Songs | sung passages the speech detector rejects are found: 13.5 minutes in Mayabazar |
